@@ -44,7 +44,19 @@ def compras():
     dia = st.date_input("Data da compra", max_value=date.today())
     produto = escolha("Produto", "SELECT cod_produto id,nome FROM Produto WHERE ativo ORDER BY nome")
     qtd = st.number_input("Quantidade adquirida", 1, step=1)
-    custo = dinheiro("Custo unitário (R$)")
+    # Sugere o último custo pago pelo produto (histórico em Item_Compra).
+    # O valor continua editável: cada compra guarda o seu próprio custo.
+    ultimo = ler("""SELECT i.custo_unitario, c.data_compra, c.id_compra
+                    FROM Item_Compra i JOIN Compra c USING (id_compra)
+                    WHERE i.cod_produto = %s
+                    ORDER BY c.data_compra DESC, c.id_compra DESC
+                    LIMIT 1""", (produto,)) if produto else []
+    custo = dinheiro("Custo unitário (R$)", ultimo[0]["custo_unitario"] if ultimo else 0)
+    if ultimo:
+        st.caption(f"Sugestão: último custo pago, na compra #{ultimo[0]['id_compra']} "
+                   f"de {ultimo[0]['data_compra']:%d/%m/%Y}. Altere se o valor da nota for outro.")
+    elif produto:
+        st.caption("Produto sem compras anteriores: informe o custo da nota fiscal.")
     itens = cesta("itens_compra", {"Produto":produto,"Quantidade":qtd,"Custo":custo}, produto and custo>0)
     if st.button("Registrar compra", type="primary", disabled=not (itens and fornecedor and resp)):
         with cursor_banco() as c:
