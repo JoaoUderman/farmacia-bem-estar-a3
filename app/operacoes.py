@@ -107,6 +107,46 @@ def receber():
         finalizar(f"Compra #{compra} recebida.")
 
 
+def corrigir():
+    # Só compra PENDENTE pode ser corrigida ou excluída. Depois do recebimento
+    # os triggers do banco recusam qualquer alteração (o histórico é imutável).
+    compra = escolha("Compra pendente", "SELECT c.id_compra id,CONCAT(f.razao_social,' · ',DATE_FORMAT(c.data_compra,'%d/%m/%Y')) nome FROM Compra c JOIN Fornecedor f USING(id_fornecedor) LEFT JOIN Recebimento r USING(id_compra) WHERE r.id_compra IS NULL ORDER BY c.id_compra DESC")
+    if not compra:
+        st.info("Nenhuma compra pendente. Compras já recebidas não podem ser alteradas.")
+        return
+    itens = ler("SELECT i.linha,i.qtd_comprada,i.custo_unitario,p.nome FROM Item_Compra i JOIN Produto p USING(cod_produto) WHERE id_compra=%s ORDER BY linha",(compra,))
+
+    st.subheader("Corrigir quantidade ou custo")
+    with st.form(f"corrigir_{compra}"):
+        novos = []
+        for i in itens:
+            cols = st.columns([3,1,1])
+            cols[0].markdown(f"**{i['linha']}.** {i['nome']}")
+            qtd = cols[1].number_input("Quantidade",1,value=i["qtd_comprada"],key=f"cq_{compra}_{i['linha']}")
+            custo = cols[2].number_input("Custo (R$)",0.01,value=float(i["custo_unitario"]),step=0.01,format="%.2f",key=f"cc_{compra}_{i['linha']}")
+            novos.append((qtd,Decimal(str(round(custo,2))),i))
+        salvar = st.form_submit_button("Salvar correções",type="primary")
+    if salvar:
+        alterados = [(q,c,i) for q,c,i in novos if q!=i["qtd_comprada"] or c!=i["custo_unitario"]]
+        if not alterados:
+            st.info("Nenhum valor foi alterado.")
+        else:
+            with cursor_banco() as c:
+                for q,custo,i in alterados:
+                    c.execute("UPDATE Item_Compra SET qtd_comprada=%s,custo_unitario=%s WHERE id_compra=%s AND linha=%s",(q,custo,compra,i["linha"]))
+            finalizar(f"Compra #{compra} corrigida ({len(alterados)} item(ns)).")
+
+    st.subheader("Excluir compra")
+    st.caption("Use quando a compra foi lançada por engano. Ela some do sistema, pois ainda não afetou o estoque.")
+    certeza = st.checkbox(f"Confirmo que quero excluir a compra #{compra}",key=f"ce_{compra}")
+    if st.button("Excluir compra pendente",disabled=not certeza):
+        with cursor_banco() as c:
+            c.execute("DELETE FROM Distribuicao WHERE id_compra=%s",(compra,))
+            c.execute("DELETE FROM Item_Compra WHERE id_compra=%s",(compra,))
+            c.execute("DELETE FROM Compra WHERE id_compra=%s",(compra,))
+        finalizar(f"Compra #{compra} excluída.")
+
+
 def vendas():
     resp=funcionario()
     cliente=escolha("Cliente (opcional)", "SELECT id_cliente id,nome FROM Cliente WHERE ativo ORDER BY nome",opcional=True)
