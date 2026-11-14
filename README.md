@@ -6,7 +6,7 @@ Projeto acadêmico de banco de dados para uma farmácia. O modelo acompanha comp
 | --- | --- |
 | [docs](docs/) | Levantamento inicial, escopo, requisitos, minimundo e modelagem completa. |
 | [diagramas](diagramas/) | Diagrama editável corrigido e PDF disponível para consulta. |
-| [sql](sql/) | Script da etapa 2.2 para MySQL 8.4, com estrutura, regras, dados fictícios e consultas. |
+| [sql](sql/) | Scripts do banco em três arquivos: estrutura (DDL), dados (DML) e consultas (DQL). |
 | [evidencias](evidencias/) | Captura do MySQL Workbench com o saldo após a venda de exemplo. |
 | [app](app/) | Clientes, medicamentos e produtos, categorias, fabricantes, fornecedores com contatos, funcionários e consulta de estoque por lote. |
 
@@ -31,19 +31,17 @@ No menu lateral, cadastre uma categoria e um fabricante antes do primeiro medica
 
 Para os demais cadastros, a conta também precisa de SELECT, INSERT e UPDATE nas tabelas correspondentes, além de DELETE em Contato_Fornecedor para editar os contatos e acesso de leitura às visões de estoque.
 
-## Executar o exemplo
+## Criar o banco
 
-1. Conecte o MySQL Workbench à sua instância MySQL 8.4.
-2. Prepare um banco **vazio** chamado `farmacia_a3`. Se ele já contiver tabelas, utilize outra instância de testes.
-3. Abra [farmacia_a3.sql](sql/farmacia_a3.sql) e execute o arquivo inteiro uma vez, na mesma conexão. Em caso de erro, confira a primeira mensagem em **Output** antes de tentar novamente.
-4. Compare os resultados das duas consultas de saldo com os valores esperados abaixo.
+No MySQL Workbench, conectado à sua VM, execute **cada arquivo inteiro, nesta ordem**:
 
-| Momento | Lote 1 | Lote 2 |
-| --- | ---: | ---: |
-| Após a venda | 5 | 3 |
-| Após o cancelamento integral | 8 | 4 |
+| Ordem | Arquivo | O que faz |
+| --- | --- | --- |
+| 1 | [sql/01_ddl.sql](sql/01_ddl.sql) | Cria o banco `farmacia_a3`, as 17 tabelas (PK, FK, UNIQUE, NOT NULL, CHECK), índices, 3 views e 26 triggers. **Apaga e recria tudo.** |
+| 2 | [sql/02_dml.sql](sql/02_dml.sql) | Dados fictícios relativos à data de hoje: vendas dos últimos 60 dias, um lote vencido, uma compra pendente, uma venda cancelada, exemplos de UPDATE e DELETE. |
+| 3 | [sql/03_dql.sql](sql/03_dql.sql) | 15 consultas de gestão comentadas (JOIN, GROUP BY, COUNT, AVG, HAVING, filtros de data). Rode uma por vez com Ctrl+Enter. |
 
-A [captura do Workbench](evidencias/saldo-apos-venda.png) registra a primeira conferência. A conexão deve ser configurada por cada integrante conforme a sua VM.
+Rodar 01 e 02 de novo "reseta" o banco para a demonstração. Os triggers exigem `SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED` (os scripts e o app já fazem isso).
 
 ## Navegação da versão 1.0
 
@@ -52,6 +50,7 @@ O menu lateral separa catálogo, pessoas e parceiros, compras, vendas e estoque.
 - **Compras** — registre os itens e custos, abra o recebimento pendente e distribua cada quantidade pelos lotes antes de confirmar.
 - **Vendas** — escolha os lotes, confira o total com desconto e registre o pagamento. O cancelamento integral exige responsável e justificativa.
 - **Estoque** — consulte saldos, vencimentos em até 30 dias, perdas, ajustes e movimentos por lote.
+- **Relatórios** — estoque baixo, vencimentos, faturamento por categoria, ticket médio por vendedor, mais vendidos, canceladas, compras por fornecedor e clientes sem compra; cada aba mostra o SQL usado.
 - **Históricos** — filtre compras e vendas por período, produto, situação e fornecedor ou cliente. O total vendido considera as vendas concluídas selecionadas.
 
 Para as operações, configure uma conta com acesso às tabelas e visões do projeto, incluindo leitura dos cadastros e eventos, inserção das operações e permissão para reutilizar lotes no recebimento. Execute o esquema MySQL da pasta sql antes do primeiro uso.
