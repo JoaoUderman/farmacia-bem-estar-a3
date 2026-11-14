@@ -3,10 +3,10 @@ import re
 
 import mysql.connector
 import streamlit as st
+from cadastros import MODELOS, cadastros, estoque
 from mysql.connector import errorcode
 
-st.set_page_config(page_title="Clientes | Farmácia Bem-Estar", layout="centered")
-st.title("Clientes")
+st.set_page_config(page_title="Farmácia Bem-Estar", layout="wide")
 
 CAMPOS = ("nome", "cpf", "nascimento", "telefone", "email", "endereco")
 
@@ -129,12 +129,19 @@ def principal():
 
 
 try:
-    principal()
+    pagina = st.sidebar.radio("Farmácia Bem-Estar", ["Clientes", *MODELOS, "Estoque por lote"])
+    if pagina == "Clientes":
+        st.title("Clientes")
+        principal()
+    elif pagina == "Estoque por lote":
+        estoque()
+    else:
+        cadastros(pagina)
 except (FileNotFoundError, KeyError):
     st.error("Configure a seção [mysql] em .streamlit/secrets.toml conforme o README.")
 except mysql.connector.Error as erro:
     if erro.errno == errorcode.ER_DUP_ENTRY:
-        st.error("Este CPF já pertence a um cadastro. Consulte também os clientes inativos.")
+        st.error("Valor duplicado. Confira CPF, CNPJ, código de barras ou contato e consulte também os inativos.")
     elif erro.errno == errorcode.ER_ACCESS_DENIED_ERROR:
         st.error("O MySQL recusou o login. Confira o usuário e a senha na configuração local.")
     else:

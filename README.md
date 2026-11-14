@@ -8,9 +8,9 @@ Projeto acadêmico de banco de dados para uma farmácia. O modelo acompanha comp
 | [diagramas](diagramas/) | Diagrama editável corrigido e PDF disponível para consulta. |
 | [sql](sql/) | Script da etapa 2.2 para MySQL 8.4, com estrutura, regras, dados fictícios e consultas. |
 | [evidencias](evidencias/) | Captura do MySQL Workbench com o saldo após a venda de exemplo. |
-| [app](app/) | Cadastro, busca por nome ou CPF, edição e inativação de clientes em Streamlit. |
+| [app](app/) | Clientes, medicamentos e produtos, categorias, fabricantes, fornecedores com contatos, funcionários e consulta de estoque por lote. |
 
-## Executar o CRUD de clientes no Windows
+## Executar a aplicação no Windows
 
 Com a VM ligada e a tabela `Cliente` já criada, abra a raiz deste repositório no terminal do VS Code. Use o ambiente virtual Python 3.14 do projeto. Se você já ativou a `.venv` da pasta Programa, ela também funciona aqui.
 
@@ -26,6 +26,10 @@ python -m streamlit run app/clientes.py
 ```
 
 Abra o endereço local indicado no terminal. Para testar, cadastre um cliente fictício, pesquise pelo nome, edite o telefone e confirme a inativação. Selecione **Inativos** para conferir que o histórico foi preservado. O CPF é opcional e, quando preenchido, deve ser único.
+
+No menu lateral, cadastre uma categoria e um fabricante antes do primeiro medicamento. Em **Medicamentos e produtos**, informe o preço, estoque mínimo e se exige prescrição. A validade e a quantidade física aparecem em **Estoque por lote**. O recebimento confirmado é que dá entrada no saldo.
+
+Para os demais cadastros, a conta também precisa de SELECT, INSERT e UPDATE nas tabelas correspondentes, além de DELETE em Contato_Fornecedor para editar os contatos e acesso de leitura às visões de estoque.
 
 ## Executar o exemplo
 
