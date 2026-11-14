@@ -8,7 +8,24 @@ Projeto acadêmico de banco de dados para uma farmácia. O modelo acompanha comp
 | [diagramas](diagramas/) | Diagrama editável corrigido e PDF disponível para consulta. |
 | [sql](sql/) | Script da etapa 2.2 para MySQL 8.4, com estrutura, regras, dados fictícios e consultas. |
 | [evidencias](evidencias/) | Captura do MySQL Workbench com o saldo após a venda de exemplo. |
-| [app](app/) | Pasta reservada para a interface da próxima etapa. |
+| [app](app/) | Cadastro, busca por nome ou CPF, edição e inativação de clientes em Streamlit. |
+
+## Executar o CRUD de clientes no Windows
+
+Com a VM ligada e a tabela `Cliente` já criada, abra a raiz deste repositório no terminal do VS Code. Use o ambiente virtual Python 3.14 do projeto. Se você já ativou a `.venv` da pasta Programa, ela também funciona aqui.
+
+```powershell
+python -m pip install -r app/requirements.txt
+Copy-Item .streamlit/secrets.example.toml .streamlit/secrets.toml
+```
+
+Faça a cópia somente na primeira configuração. Edite o arquivo local `.streamlit/secrets.toml` com o acesso à sua VM. O Git ignora esse arquivo. A conta precisa de SELECT, INSERT e UPDATE na tabela Cliente.
+
+```powershell
+python -m streamlit run app/clientes.py
+```
+
+Abra o endereço local indicado no terminal. Para testar, cadastre um cliente fictício, pesquise pelo nome, edite o telefone e confirme a inativação. Selecione **Inativos** para conferir que o histórico foi preservado. O CPF é opcional e, quando preenchido, deve ser único.
 
 ## Executar o exemplo
 

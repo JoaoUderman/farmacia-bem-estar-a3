@@ -1,0 +1,141 @@
+from datetime import date
+import re
+
+import mysql.connector
+import streamlit as st
+from mysql.connector import errorcode
+
+st.set_page_config(page_title="Clientes | Farmácia Bem-Estar", layout="centered")
+st.title("Clientes")
+
+CAMPOS = ("nome", "cpf", "nascimento", "telefone", "email", "endereco")
+
+
+def consultar(sql, parametros=(), *, gravar=False):
+    with mysql.connector.connect(**dict(st.secrets["mysql"]), connection_timeout=5) as banco:
+        with banco.cursor(dictionary=True) as cursor:
+            cursor.execute(sql, parametros)
+            if gravar:
+                quantidade = cursor.rowcount
+                banco.commit()
+                return quantidade
+            return cursor.fetchall()
+
+
+def selecionar(acao, cliente=None):
+    st.session_state.acao = acao
+    st.session_state.original = cliente
+    st.rerun()
+
+
+def concluir(mensagem):
+    st.session_state.aviso = mensagem
+    selecionar("listar")
+
+
+def formulario(cliente):
+    atual = cliente or {}
+    with st.form(f"cliente_{atual.get('id_cliente', 'novo')}"):
+        nome = st.text_input("Nome (obrigatório)", atual.get("nome") or "", max_chars=150)
+        cpf = st.text_input("CPF", atual.get("cpf") or "", max_chars=14)
+        nascimento = st.date_input("Data de nascimento", value=atual.get("nascimento"),
+                                   min_value=date(1000, 1, 1), max_value=date.today(), format="DD/MM/YYYY")
+        telefone = st.text_input("Telefone", atual.get("telefone") or "", max_chars=25)
+        email = st.text_input("E-mail", atual.get("email") or "", max_chars=160)
+        endereco = st.text_input("Endereço", atual.get("endereco") or "", max_chars=255)
+        salvar = st.form_submit_button("Salvar", type="primary")
+    if st.button("Voltar à lista"):
+        selecionar("listar")
+    if not salvar:
+        return
+    if not nome.strip():
+        st.error("Informe o nome do cliente.")
+        return
+    cpf = cpf.strip()
+    if cpf and not re.fullmatch(r"(?:[0-9]{11}|[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2})", cpf):
+        st.error("Informe os 11 dígitos do CPF, com ou sem pontuação.")
+        return
+    valores = (nome.strip(), re.sub(r"\D", "", cpf) or None, nascimento,
+               telefone.strip() or None, email.strip() or None, endereco.strip() or None)
+    if cliente is None:
+        consultar("INSERT INTO Cliente (nome, cpf, nascimento, telefone, email, endereco, ativo) "
+                  "VALUES (%s,%s,%s,%s,%s,%s,1)", valores, gravar=True)
+    else:
+        anteriores = tuple(cliente[c] for c in CAMPOS)
+        if valores == anteriores:
+            concluir("Nenhum campo foi alterado.")
+        # Comparação binária preserva diferenças de caixa e acentos em edições simultâneas.
+        alterados = consultar(
+            "UPDATE Cliente SET nome=%s, cpf=%s, nascimento=%s, telefone=%s, email=%s, endereco=%s "
+            "WHERE id_cliente=%s AND ativo=%s AND BINARY nome <=> %s AND cpf <=> %s "
+            "AND nascimento <=> %s AND BINARY telefone <=> %s AND BINARY email <=> %s "
+            "AND BINARY endereco <=> %s",
+            (*valores, cliente["id_cliente"], cliente["ativo"], *anteriores), gravar=True)
+        if not alterados:
+            concluir("O cadastro mudou durante a edição. Abra-o novamente para revisar os dados.")
+    concluir("Cliente atualizado." if cliente else "Cliente cadastrado.")
+
+
+def listar():
+    if st.button("Novo cliente", type="primary"):
+        selecionar("novo")
+    termo = st.text_input("Buscar por nome ou CPF").strip()
+    situacao = st.radio("Situação", ["Ativos", "Inativos", "Todos"], horizontal=True)
+    # Escapa os curingas para buscar o texto literal digitado.
+    nome = termo.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    cpf = re.sub(r"[.\s-]", "", termo)
+    sql = ("SELECT id_cliente, nome, cpf, nascimento, telefone, email, endereco, ativo FROM Cliente "
+           "WHERE (nome LIKE %s ESCAPE '!' OR (%s <> '' AND cpf LIKE %s))")
+    parametros = [f"%{nome}%", cpf if cpf.isascii() and cpf.isdigit() else "", f"%{cpf}%"]
+    if situacao != "Todos":
+        sql += " AND ativo=%s"
+        parametros.append(int(situacao == "Ativos"))
+    clientes = consultar(sql + " ORDER BY nome, id_cliente", tuple(parametros))
+    if not clientes:
+        st.info("Nenhum cliente encontrado com esses filtros.")
+        return
+    st.dataframe([{"Código": c["id_cliente"], "Nome": c["nome"], "CPF": c["cpf"],
+                   "Telefone": c["telefone"], "Situação": "Ativo" if c["ativo"] else "Inativo"}
+                  for c in clientes], hide_index=True, width="stretch")
+    por_id = {c["id_cliente"]: c for c in clientes}
+    codigo = st.selectbox("Selecionar cadastro", list(por_id), index=None,
+                          format_func=lambda i: f"{por_id[i]['nome']} (#{i})")
+    if codigo is not None:
+        cliente = por_id[codigo]
+        if st.button("Editar cliente"):
+            selecionar("editar", cliente)
+        if cliente["ativo"] and st.button("Inativar cliente"):
+            selecionar("inativar", cliente)
+
+
+def principal():
+    if "aviso" in st.session_state:
+        st.info(st.session_state.pop("aviso"))
+    acao = st.session_state.get("acao", "listar")
+    if acao == "listar":
+        listar()
+    elif acao in ("novo", "editar"):
+        st.subheader("Novo cliente" if acao == "novo" else "Editar cliente")
+        formulario(st.session_state.original)
+    elif acao == "inativar":
+        cliente = st.session_state.original
+        st.warning(f"Inativar {cliente['nome']} (#{cliente['id_cliente']})? O histórico será preservado.")
+        if st.button("Confirmar inativação", type="primary"):
+            alterados = consultar("UPDATE Cliente SET ativo=0 WHERE id_cliente=%s AND ativo=1",
+                                  (cliente["id_cliente"],), gravar=True)
+            concluir("Cliente inativado." if alterados else "O cadastro já mudou. Confira a lista.")
+        if st.button("Voltar"):
+            selecionar("listar")
+
+
+try:
+    principal()
+except (FileNotFoundError, KeyError):
+    st.error("Configure a seção [mysql] em .streamlit/secrets.toml conforme o README.")
+except mysql.connector.Error as erro:
+    if erro.errno == errorcode.ER_DUP_ENTRY:
+        st.error("Este CPF já pertence a um cadastro. Consulte também os clientes inativos.")
+    elif erro.errno == errorcode.ER_ACCESS_DENIED_ERROR:
+        st.error("O MySQL recusou o login. Confira o usuário e a senha na configuração local.")
+    else:
+        st.error(f"Não foi possível concluir a operação no MySQL (código {erro.errno}). Confira a VM e a conexão.")

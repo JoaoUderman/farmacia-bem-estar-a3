@@ -4,3 +4,6 @@
 *.vdi
 *.vmdk
 ~$*
+.venv/
+.streamlit/secrets.toml
+__pycache__/
