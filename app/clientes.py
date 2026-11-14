@@ -6,6 +6,7 @@ import streamlit as st
 from cadastros import MODELOS, cadastros, estoque
 from mysql.connector import errorcode
 import operacoes
+import relatorios
 
 st.set_page_config(page_title="Farmácia Bem-Estar", layout="wide")
 
@@ -141,6 +142,7 @@ OPERACOES = {
     "Registrar compra": operacoes.compras, "Receber compra": operacoes.receber,
     "Registrar venda": operacoes.vendas, "Cancelar venda": operacoes.cancelar,
     "Perdas e ajustes": operacoes.ajustar, "Estoque por lote": estoque,
+    "Relatórios": relatorios.pagina_relatorios,
 }
 GRUPOS = {
     "Catálogo": ["Medicamentos e produtos", "Categorias", "Fabricantes"],
@@ -148,6 +150,7 @@ GRUPOS = {
     "Compras": ["Registrar compra", "Receber compra", "Histórico de compras"],
     "Vendas": ["Registrar venda", "Cancelar venda", "Histórico de vendas"],
     "Estoque": ["Estoque por lote", "Perdas e ajustes", "Movimentações por lote"],
+    "Gestão": ["Relatórios"],
 }
 
 def mostrar(nome):
