@@ -5,6 +5,7 @@ import re
 
 import mysql.connector
 import streamlit as st
+from interface import barra
 
 # Os nomes usados na montagem do SQL vêm exclusivamente deste catálogo.
 MODELOS = {
@@ -27,7 +28,9 @@ LIMITES = {"nome": 150, "razao_social": 150, "descricao": 255, "codigo_barras": 
 @contextmanager
 def cursor_banco():
     with mysql.connector.connect(**dict(st.secrets["mysql"]), connection_timeout=5) as banco:
+
         with banco.cursor(dictionary=True) as cursor:
+            cursor.execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
             yield cursor
             banco.commit()
 
@@ -44,18 +47,25 @@ def referencias(campo):
 
 
 def estoque():
-    st.title("Estoque por lote")
+    filtro = st.segmented_control("Exibir lotes", ["Todos", "Validade próxima", "Estoque mínimo"], default="Todos")
     termo = st.text_input("Nome do produto ou código de fabricação")
     linhas = ler("""
         SELECT p.nome AS Produto, l.codigo_fabricacao AS Lote, l.validade AS Validade,
-               s.saldo AS Físico,
+               s.saldo AS Físico, p.cod_produto AS Código, p.estoque_minimo AS Mínimo,
+               (l.validade BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL 30 DAY) AS Vence_em_30_dias,
                IF(p.ativo AND NOT p.exige_prescricao AND NOT l.bloqueado AND l.validade >= CURRENT_DATE,
                   s.saldo, 0) AS Disponível
         FROM Saldo_Lote s JOIN Lote l ON l.id_lote=s.id_lote
         JOIN Produto p ON p.cod_produto=l.cod_produto
-        WHERE LOCATE(%s,p.nome)>0 OR LOCATE(%s,l.codigo_fabricacao)>0
+        WHERE 1=1
         ORDER BY p.nome,l.validade,l.id_lote
-    """, (termo, termo))
+    """)
+    totais = {}
+    for r in linhas:
+        totais[r["Código"]] = totais.get(r["Código"], 0) + r["Disponível"]
+    for r in linhas:
+        r["Estoque mínimo atingido"] = totais[r["Código"]] <= r["Mínimo"]
+    linhas = [r for r in linhas if (termo.casefold() in r["Produto"].casefold() or termo.casefold() in r["Lote"].casefold()) and (filtro != "Validade próxima" or r["Vence_em_30_dias"]) and (filtro != "Estoque mínimo" or r["Estoque mínimo atingido"])]
     if linhas:
         st.dataframe(linhas, hide_index=True, width="stretch")
     else:
@@ -147,16 +157,19 @@ def cadastros(pagina):
     modelo = MODELOS[pagina]
     tabela, pk, nome, campos = modelo
     chave = "cadastro_" + tabela
-    st.title(pagina)
+    tarefa = barra(tabela)
     if msg := st.session_state.pop("resultado_" + tabela, None):
         st.success(msg)
     opcoes = {c: referencias(c) for c in campos if c in REFERENCIAS}
     def voltar(msg=None):
+        st.session_state["reset_" + tabela] = True
         st.session_state.pop(chave, None)
         if msg:
             st.session_state["resultado_" + tabela] = msg
         st.rerun()
 
+    if tarefa == "Cadastrar":
+        st.session_state[chave] = ("form", {}, [])
     if chave in st.session_state:
         modo, original, anteriores = st.session_state[chave]
         if modo == "inativar":
@@ -186,9 +199,6 @@ def cadastros(pagina):
             voltar()
         return
 
-    if st.button("Novo cadastro", type="primary"):
-        st.session_state[chave] = ("form", {}, [])
-        st.rerun()
     termo = st.text_input("Buscar por nome, código ou código de barras" if tabela=="Produto" else "Buscar por nome ou código")
     situacao = st.radio("Situação", ["Ativos","Inativos","Todos"], horizontal=True)
     busca = [f"LOCATE(%s,{nome})>0", f"CAST({pk} AS CHAR)=%s"]
@@ -218,6 +228,8 @@ def cadastros(pagina):
         linha["Situação"] = "Ativo" if r["ativo"] else "Inativo"
         exibicao.append(linha)
     st.dataframe(exibicao, hide_index=True, width="stretch")
+    if tarefa == "Consultar" and tabela != "Fornecedor":
+        return
     por_id = {r[pk]:r for r in registros}
     codigo = st.selectbox("Selecionar cadastro", list(por_id), index=None,
                           format_func=lambda i: f"{por_id[i][nome]} (#{i})")
@@ -226,9 +238,10 @@ def cadastros(pagina):
         contatos = contatos_fornecedor(codigo) if tabela=="Fornecedor" else []
         for contato in contatos:
             st.text(f"{contato['tipo']}: {contato['valor']}")
-        if st.button("Editar"):
+        if tarefa == "Editar" and st.button("Abrir edição"):
             st.session_state[chave] = ("form",registro,contatos)
             st.rerun()
-        if registro["ativo"] and st.button("Inativar"):
+        if tarefa == "Inativar" and registro["ativo"] and st.button("Revisar inativação"):
             st.session_state[chave] = ("inativar",registro,contatos)
             st.rerun()
+

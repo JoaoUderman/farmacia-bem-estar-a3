@@ -44,3 +44,14 @@ Para os demais cadastros, a conta também precisa de SELECT, INSERT e UPDATE nas
 | Após o cancelamento integral | 8 | 4 |
 
 A [captura do Workbench](evidencias/saldo-apos-venda.png) registra a primeira conferência. A conexão deve ser configurada por cada integrante conforme a sua VM.
+
+## Navegação da versão 1.0
+
+O menu lateral separa catálogo, pessoas e parceiros, compras, vendas e estoque. Cada cadastro tem uma página própria com as ações Consultar, Cadastrar, Editar e Inativar.
+
+- **Compras** — registre os itens e custos, abra o recebimento pendente e distribua cada quantidade pelos lotes antes de confirmar.
+- **Vendas** — escolha os lotes, confira o total com desconto e registre o pagamento. O cancelamento integral exige responsável e justificativa.
+- **Estoque** — consulte saldos, vencimentos em até 30 dias, perdas, ajustes e movimentos por lote.
+- **Históricos** — filtre compras e vendas por período, produto, situação e fornecedor ou cliente. O total vendido considera as vendas concluídas selecionadas.
+
+Para as operações, configure uma conta com acesso às tabelas e visões do projeto, incluindo leitura dos cadastros e eventos, inserção das operações e permissão para reutilizar lotes no recebimento. Execute o esquema MySQL da pasta sql antes do primeiro uso.

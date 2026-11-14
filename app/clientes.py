@@ -5,6 +5,7 @@ import mysql.connector
 import streamlit as st
 from cadastros import MODELOS, cadastros, estoque
 from mysql.connector import errorcode
+import operacoes
 
 st.set_page_config(page_title="Farmácia Bem-Estar", layout="wide")
 
@@ -23,6 +24,8 @@ def consultar(sql, parametros=(), *, gravar=False):
 
 
 def selecionar(acao, cliente=None):
+    if acao == "listar":
+        st.session_state["reset_Clientes"] = True
     st.session_state.acao = acao
     st.session_state.original = cliente
     st.rerun()
@@ -76,9 +79,7 @@ def formulario(cliente):
     concluir("Cliente atualizado." if cliente else "Cliente cadastrado.")
 
 
-def listar():
-    if st.button("Novo cliente", type="primary"):
-        selecionar("novo")
+def listar(tarefa):
     termo = st.text_input("Buscar por nome ou CPF").strip()
     situacao = st.radio("Situação", ["Ativos", "Inativos", "Todos"], horizontal=True)
     # Escapa os curingas para buscar o texto literal digitado.
@@ -98,22 +99,28 @@ def listar():
                    "Telefone": c["telefone"], "Situação": "Ativo" if c["ativo"] else "Inativo"}
                   for c in clientes], hide_index=True, width="stretch")
     por_id = {c["id_cliente"]: c for c in clientes}
-    codigo = st.selectbox("Selecionar cadastro", list(por_id), index=None,
+    if tarefa == "Consultar":
+        return
+    codigo = st.selectbox("Selecionar cadastro para " + tarefa.lower(), list(por_id), index=None,
                           format_func=lambda i: f"{por_id[i]['nome']} (#{i})")
     if codigo is not None:
         cliente = por_id[codigo]
-        if st.button("Editar cliente"):
+        if tarefa == "Editar" and st.button("Abrir edição"):
             selecionar("editar", cliente)
-        if cliente["ativo"] and st.button("Inativar cliente"):
+        if tarefa == "Inativar" and cliente["ativo"] and st.button("Revisar inativação"):
             selecionar("inativar", cliente)
 
 
 def principal():
     if "aviso" in st.session_state:
         st.info(st.session_state.pop("aviso"))
+    tarefa = barra("Clientes")
     acao = st.session_state.get("acao", "listar")
+    if tarefa == "Cadastrar":
+        formulario(None)
+        return
     if acao == "listar":
-        listar()
+        listar(tarefa)
     elif acao in ("novo", "editar"):
         st.subheader("Novo cliente" if acao == "novo" else "Editar cliente")
         formulario(st.session_state.original)
@@ -128,15 +135,43 @@ def principal():
             selecionar("listar")
 
 
-try:
-    pagina = st.sidebar.radio("Farmácia Bem-Estar", ["Clientes", *MODELOS, "Estoque por lote"])
-    if pagina == "Clientes":
-        st.title("Clientes")
+from interface import barra, cabecalho
+
+OPERACOES = {
+    "Registrar compra": operacoes.compras, "Receber compra": operacoes.receber,
+    "Registrar venda": operacoes.vendas, "Cancelar venda": operacoes.cancelar,
+    "Perdas e ajustes": operacoes.ajustar, "Estoque por lote": estoque,
+}
+GRUPOS = {
+    "Catálogo": ["Medicamentos e produtos", "Categorias", "Fabricantes"],
+    "Pessoas e parceiros": ["Clientes", "Fornecedores", "Funcionários"],
+    "Compras": ["Registrar compra", "Receber compra", "Histórico de compras"],
+    "Vendas": ["Registrar venda", "Cancelar venda", "Histórico de vendas"],
+    "Estoque": ["Estoque por lote", "Perdas e ajustes", "Movimentações por lote"],
+}
+
+def mostrar(nome):
+    cabecalho(nome)
+    if msg := st.session_state.pop("recibo", None):
+        st.success(msg)
+    if nome == "Clientes":
         principal()
-    elif pagina == "Estoque por lote":
-        estoque()
+    elif nome in MODELOS:
+        cadastros(nome)
+    elif nome in OPERACOES:
+        OPERACOES[nome]()
     else:
-        cadastros(pagina)
+        operacoes.historico(nome)
+
+def criar_pagina(nome):
+    return st.Page(lambda: mostrar(nome), title=nome, url_path="area_" + str(NOMES.index(nome)))
+
+NOMES = [nome for grupo in GRUPOS.values() for nome in grupo]
+st.sidebar.title("Farmácia Bem-Estar")
+try:
+    st.navigation({grupo: [criar_pagina(nome) for nome in nomes] for grupo, nomes in GRUPOS.items()}).run()
+except ValueError as erro:
+    st.error(str(erro))
 except (FileNotFoundError, KeyError):
     st.error("Configure a seção [mysql] em .streamlit/secrets.toml conforme o README.")
 except mysql.connector.Error as erro:
@@ -144,5 +179,7 @@ except mysql.connector.Error as erro:
         st.error("Valor duplicado. Confira CPF, CNPJ, código de barras ou contato e consulte também os inativos.")
     elif erro.errno == errorcode.ER_ACCESS_DENIED_ERROR:
         st.error("O MySQL recusou o login. Confira o usuário e a senha na configuração local.")
+    elif erro.sqlstate == "45000":
+        st.error(erro.msg)
     else:
         st.error(f"Não foi possível concluir a operação no MySQL (código {erro.errno}). Confira a VM e a conexão.")
