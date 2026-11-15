@@ -136,7 +136,7 @@ def principal():
             selecionar("listar")
 
 
-from interface import DESCRICOES, barra, cabecalho
+from interface import barra, cabecalho
 
 OPERACOES = {
     "Registrar compra": operacoes.compras, "Receber compra": operacoes.receber,
@@ -171,15 +171,43 @@ def criar_pagina(nome):
     return st.Page(lambda: mostrar(nome), title=nome, url_path="area_" + str(NOMES.index(nome)))
 
 NOMES = [nome for grupo in GRUPOS.values() for nome in grupo]
+
+
+ICONES = {
+    "Catálogo": "medication",
+    "Pessoas e parceiros": "groups",
+    "Compras": "shopping_cart",
+    "Vendas": "point_of_sale",
+    "Estoque": "inventory_2",
+    "Gestão": "bar_chart",
+}
+
+
 def pagina_inicial():
     st.title("Página inicial")
-    st.write("Escolha uma opção para abrir a área desejada.")
-    for grupo, nomes in GRUPOS.items():
-        st.subheader(grupo)
-        colunas = st.columns(2)
-        for indice, nome in enumerate(nomes):
-            with colunas[indice % 2]:
-                st.page_link(paginas[nome], label=f"**{nome}** — {DESCRICOES[nome]}", width="stretch")
+    st.html("""<style>
+    [class*="st-key-bloco_area_"] {
+        background: #eaf5ee;
+        border: 1px solid #bed9c9;
+        border-radius: 16px;
+        padding: 1.2rem 1.4rem;
+        gap: .25rem;
+    }
+    .st-key-bloco_area_1, .st-key-bloco_area_3, .st-key-bloco_area_5 {
+        background: #def0e7;
+    }
+    [class*="st-key-bloco_area_"] a:hover {
+        background: #cce6d7;
+    }
+    </style>""")
+    grupos = list(GRUPOS.items())
+    for linha in range(0, len(grupos), 3):
+        colunas = st.columns(3)
+        for indice, (grupo, nomes) in enumerate(grupos[linha:linha + 3]):
+            with colunas[indice].container(key=f"bloco_area_{linha + indice}"):
+                st.subheader(f":material/{ICONES[grupo]}: {grupo}", anchor=False)
+                for nome in nomes:
+                    st.page_link(paginas[nome], label=nome, width="stretch")
 
 
 # A interface já está em português. Preserve os rótulos também nos navegadores
@@ -193,9 +221,16 @@ document.documentElement.classList.add("notranslate");
 paginas = {nome: criar_pagina(nome) for nome in NOMES}
 inicio = st.Page(pagina_inicial, title="Página inicial", default=True)
 menu = {"": [inicio], **{grupo: [paginas[nome] for nome in nomes] for grupo, nomes in GRUPOS.items()}}
-st.sidebar.title("Farmácia Bem-Estar")
 try:
-    st.navigation(menu).run()
+    atual = st.navigation(menu, position="hidden")
+    with st.sidebar:
+        st.page_link(inicio, label="**Página inicial**", icon=":material/home:", width="stretch")
+        for grupo, nomes in GRUPOS.items():
+            st.subheader(grupo, anchor=False)
+            for nome in nomes:
+                st.page_link(paginas[nome], label=f"**{nome}**" if atual.title == nome else nome,
+                             width="stretch")
+    atual.run()
 except ValueError as erro:
     st.error(str(erro))
 except (FileNotFoundError, KeyError):
