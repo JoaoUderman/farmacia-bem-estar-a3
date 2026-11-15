@@ -41,7 +41,7 @@ def formulario(cliente):
     atual = cliente or {}
     with st.form(f"cliente_{atual.get('id_cliente', 'novo')}"):
         nome = st.text_input("Nome (obrigatório)", atual.get("nome") or "", max_chars=150)
-        cpf = st.text_input("CPF", atual.get("cpf") or "", max_chars=14)
+        cpf = st.text_input("Número do Cadastro de Pessoas Físicas (opcional)", atual.get("cpf") or "", max_chars=14)
         nascimento = st.date_input("Data de nascimento", value=atual.get("nascimento"),
                                    min_value=date(1000, 1, 1), max_value=date.today(), format="DD/MM/YYYY")
         telefone = st.text_input("Telefone", atual.get("telefone") or "", max_chars=25)
@@ -57,7 +57,7 @@ def formulario(cliente):
         return
     cpf = cpf.strip()
     if cpf and not re.fullmatch(r"(?:[0-9]{11}|[0-9]{3}\.[0-9]{3}\.[0-9]{3}-[0-9]{2})", cpf):
-        st.error("Informe os 11 dígitos do CPF, com ou sem pontuação.")
+        st.error("Informe os 11 dígitos do Cadastro de Pessoas Físicas, com ou sem pontuação.")
         return
     valores = (nome.strip(), re.sub(r"\D", "", cpf) or None, nascimento,
                telefone.strip() or None, email.strip() or None, endereco.strip() or None)
@@ -81,7 +81,7 @@ def formulario(cliente):
 
 
 def listar(tarefa):
-    termo = st.text_input("Buscar por nome ou CPF").strip()
+    termo = st.text_input("Buscar por nome ou Cadastro de Pessoas Físicas").strip()
     situacao = st.radio("Situação", ["Ativos", "Inativos", "Todos"], horizontal=True)
     # Escapa os curingas para buscar o texto literal digitado.
     nome = termo.replace("!", "!!").replace("%", "!%").replace("_", "!_")
@@ -96,13 +96,13 @@ def listar(tarefa):
     if not clientes:
         st.info("Nenhum cliente encontrado com esses filtros.")
         return
-    st.dataframe([{"Código": c["id_cliente"], "Nome": c["nome"], "CPF": c["cpf"],
+    st.dataframe([{"Código": c["id_cliente"], "Nome": c["nome"], "Cadastro de Pessoas Físicas": c["cpf"],
                    "Telefone": c["telefone"], "Situação": "Ativo" if c["ativo"] else "Inativo"}
                   for c in clientes], hide_index=True, width="stretch")
     por_id = {c["id_cliente"]: c for c in clientes}
     if tarefa == "Consultar":
         return
-    codigo = st.selectbox("Selecionar cadastro para " + tarefa.lower(), list(por_id), index=None,
+    codigo = st.selectbox("Selecionar cadastro para " + tarefa.lower(), list(por_id), index=None, placeholder="Escolha um cadastro",
                           format_func=lambda i: f"{por_id[i]['nome']} (#{i})")
     if codigo is not None:
         cliente = por_id[codigo]
@@ -136,7 +136,7 @@ def principal():
             selecionar("listar")
 
 
-from interface import barra, cabecalho
+from interface import DESCRICOES, barra, cabecalho
 
 OPERACOES = {
     "Registrar compra": operacoes.compras, "Receber compra": operacoes.receber,
@@ -171,19 +171,41 @@ def criar_pagina(nome):
     return st.Page(lambda: mostrar(nome), title=nome, url_path="area_" + str(NOMES.index(nome)))
 
 NOMES = [nome for grupo in GRUPOS.values() for nome in grupo]
+def pagina_inicial():
+    st.title("Página inicial")
+    st.write("Escolha uma opção para abrir a área desejada.")
+    for grupo, nomes in GRUPOS.items():
+        st.subheader(grupo)
+        colunas = st.columns(2)
+        for indice, nome in enumerate(nomes):
+            with colunas[indice % 2]:
+                st.page_link(paginas[nome], label=f"**{nome}** — {DESCRICOES[nome]}", width="stretch")
+
+
+# A interface já está em português. Preserve os rótulos também nos navegadores
+# que oferecem tradução automática para páginas identificadas como inglesas.
+st.html("""<script>
+document.documentElement.lang = "pt-BR";
+document.documentElement.setAttribute("translate", "no");
+document.documentElement.classList.add("notranslate");
+</script>""", unsafe_allow_javascript=True)
+
+paginas = {nome: criar_pagina(nome) for nome in NOMES}
+inicio = st.Page(pagina_inicial, title="Página inicial", default=True)
+menu = {"": [inicio], **{grupo: [paginas[nome] for nome in nomes] for grupo, nomes in GRUPOS.items()}}
 st.sidebar.title("Farmácia Bem-Estar")
 try:
-    st.navigation({grupo: [criar_pagina(nome) for nome in nomes] for grupo, nomes in GRUPOS.items()}).run()
+    st.navigation(menu).run()
 except ValueError as erro:
     st.error(str(erro))
 except (FileNotFoundError, KeyError):
-    st.error("Configure a seção [mysql] em .streamlit/secrets.toml conforme o README.")
+    st.error("Configure a seção [mysql] em .streamlit/secrets.toml conforme as instruções de configuração do projeto.")
 except mysql.connector.Error as erro:
     if erro.errno == errorcode.ER_DUP_ENTRY:
-        st.error("Valor duplicado. Confira CPF, CNPJ, código de barras ou contato e consulte também os inativos.")
+        st.error("Valor duplicado. Confira Cadastro de Pessoas Físicas, Cadastro Nacional da Pessoa Jurídica, código de barras ou contato e consulte também os inativos.")
     elif erro.errno == errorcode.ER_ACCESS_DENIED_ERROR:
-        st.error("O MySQL recusou o login. Confira o usuário e a senha na configuração local.")
+        st.error("O MySQL recusou o acesso. Confira o usuário e a senha na configuração local.")
     elif erro.sqlstate == "45000":
         st.error(erro.msg)
     else:
-        st.error(f"Não foi possível concluir a operação no MySQL (código {erro.errno}). Confira a VM e a conexão.")
+        st.error(f"Não foi possível concluir a operação no MySQL (código {erro.errno}). Confira a máquina virtual e a conexão.")

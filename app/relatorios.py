@@ -13,14 +13,13 @@ from cadastros import ler
 
 def mostrar_sql(comando):
     """Mostra o SQL executado num quadro recolhível (para a banca)."""
-    with st.expander("Ver SQL"):
+    with st.expander("Ver consulta ao banco de dados"):
         st.code(comando.strip(), language="sql")
 
 # Cada relatório: (título da aba, explicação, SQL, usa período?)
 RELATORIOS = [
     ("Estoque baixo",
-     "Produtos ativos com saldo disponível abaixo do estoque mínimo (o que recomprar). "
-     "Demonstra LEFT JOIN, SUM com CASE, GROUP BY e HAVING.",
+     "Produtos ativos com saldo disponível abaixo do estoque mínimo (o que recomprar).",
      """
 SELECT p.nome AS produto, p.estoque_minimo,
        COALESCE(SUM(CASE WHEN l.bloqueado = 0 AND l.validade >= CURRENT_DATE
@@ -34,7 +33,7 @@ HAVING disponivel < p.estoque_minimo
 ORDER BY disponivel - p.estoque_minimo""", False),
 
     ("Vencimentos",
-     "Lotes com saldo vencidos ou que vencem nos próximos 30 dias. Demonstra filtro com INTERVAL e DATEDIFF.",
+     "Lotes com saldo vencidos ou que vencem nos próximos 30 dias.",
      """
 SELECT p.nome AS produto, l.codigo_fabricacao AS lote, l.validade,
        DATEDIFF(l.validade, CURRENT_DATE) AS dias_para_vencer, s.saldo,
@@ -46,8 +45,7 @@ WHERE s.saldo > 0 AND l.validade <= CURRENT_DATE + INTERVAL 30 DAY
 ORDER BY l.validade""", False),
 
     ("Por categoria",
-     "Faturamento e volume por categoria no período, sem vendas canceladas. "
-     "Demonstra INNER JOIN de 6 tabelas, COUNT DISTINCT, SUM, GROUP BY e NOT EXISTS.",
+     "Faturamento e volume por categoria no período, sem vendas canceladas.",
      """
 SELECT c.nome AS categoria,
        COUNT(DISTINCT v.id_venda)            AS qtd_vendas,
@@ -64,8 +62,8 @@ WHERE DATE(v.data_hora) BETWEEN %s AND %s
 GROUP BY c.id_categoria, c.nome
 ORDER BY faturamento_bruto DESC""", True),
 
-    ("Ticket médio",
-     "Quantidade de vendas, total e ticket médio (AVG) por vendedor no período.",
+    ("Valor médio por venda",
+     "Quantidade de vendas, valor total e valor médio por venda por vendedor no período.",
      """
 SELECT f.nome AS vendedor, f.cargo,
        COUNT(*)                     AS qtd_vendas,
@@ -95,7 +93,7 @@ ORDER BY unidades DESC, faturamento DESC
 LIMIT 5""", True),
 
     ("Canceladas",
-     "Vendas canceladas no período, com vendedor e responsável (a mesma tabela Funcionario com dois aliases).",
+     "Vendas canceladas no período, com vendedor e responsável pelo cancelamento.",
      """
 SELECT r.id_venda, r.data_hora AS vendida_em, x.cancelado_em,
        vend.nome AS vendedor, resp.nome AS cancelado_por,
@@ -108,7 +106,7 @@ WHERE DATE(x.cancelado_em) BETWEEN %s AND %s
 ORDER BY x.cancelado_em DESC""", True),
 
     ("Compras por fornecedor",
-     "Total comprado de cada fornecedor e custo médio. LEFT JOIN: fornecedor sem compra aparece com zero.",
+     "Total comprado de cada fornecedor e custo médio. Fornecedores sem compras também aparecem na lista.",
      """
 SELECT f.razao_social,
        COUNT(DISTINCT c.id_compra)                         AS compras,
@@ -123,8 +121,7 @@ GROUP BY f.id_fornecedor, f.razao_social
 ORDER BY valor_total DESC""", False),
 
     ("Clientes sem compra",
-     "Clientes ativos sem nenhuma venda concluída (vendas em aberto ou canceladas não contam). "
-     "Demonstra NOT EXISTS sobre a view Venda_Resumo.",
+     "Clientes ativos sem nenhuma venda concluída (vendas em aberto ou canceladas não contam).",
      """
 SELECT c.id_cliente, c.nome, c.telefone, c.email
 FROM Cliente c
@@ -135,19 +132,38 @@ ORDER BY c.nome""", False),
 ]
 
 
+ROTULOS = {
+    "qtd_vendas": "Quantidade de vendas",
+    "ticket_medio": "Valor médio por venda",
+    "id_venda": "Código da venda",
+    "id_cliente": "Código do cliente",
+    "estoque_minimo": "Estoque mínimo",
+    "disponivel": "Disponível",
+    "situacao": "Situação",
+    "razao_social": "Razão social",
+    "custo_medio_simples": "Custo médio por item",
+    "custo_medio_ponderado": "Custo médio por unidade",
+    "email": "E-mail",
+}
+
+
 def pagina_relatorios():
     c1, c2 = st.columns(2)
-    inicio = c1.date_input("Período: de", value=date.today() - timedelta(days=60), format="DD/MM/YYYY")
-    fim = c2.date_input("até", value=date.today(), format="DD/MM/YYYY")
+    inicio = c1.date_input("Data inicial", value=date.today() - timedelta(days=60), format="DD/MM/YYYY")
+    fim = c2.date_input("Data final", value=date.today(), format="DD/MM/YYYY")
     st.caption("O período vale para os relatórios de vendas. Estoque, vencimentos, fornecedores e "
                "clientes mostram a situação atual.")
+    if inicio > fim:
+        st.warning("A data final deve ser igual ou posterior à data inicial.")
+        return
     abas = st.tabs([r[0] for r in RELATORIOS])
     for aba, (titulo, explicacao, sql, usa_periodo) in zip(abas, RELATORIOS):
         with aba:
             st.caption(explicacao)
             linhas = ler(sql, (inicio, fim) if usa_periodo else ())
             if linhas:
-                st.dataframe(linhas, hide_index=True, width="stretch")
+                rotulos = {campo: ROTULOS.get(campo, campo.replace("_", " ").capitalize()) for campo in linhas[0]}
+                st.dataframe(linhas, column_config=rotulos, hide_index=True, width="stretch")
             else:
                 st.info("Nenhum resultado.")
             mostrar_sql(sql)

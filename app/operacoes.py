@@ -31,7 +31,7 @@ def cesta(chave, item, pronto):
         itens.append(item)
     if itens:
         st.dataframe(itens, hide_index=True, width="stretch")
-        remover = st.selectbox("Linha a remover", range(len(itens)), index=None, format_func=lambda n: str(n+1))
+        remover = st.selectbox("Linha a remover", range(len(itens)), index=None, placeholder="Escolha uma linha", format_func=lambda n: str(n+1))
         if st.button("Remover linha", disabled=remover is None):
             itens.pop(remover)
             st.rerun()
@@ -174,7 +174,7 @@ def corrigir():
         st.rerun()
 
     st.subheader("Excluir compra")
-    st.caption("Use quando a compra foi lançada por engano. Ela some do sistema, pois ainda não afetou o estoque.")
+    st.caption("Use quando a compra foi lançada por engano. O registro será excluído, pois ainda não afetou o estoque.")
     certeza = st.checkbox(f"Confirmo que quero excluir a compra #{compra}",key=f"ce_{compra}")
     if st.button("Excluir compra pendente",disabled=not certeza):
         with cursor_banco() as c:
@@ -196,7 +196,8 @@ def vendas():
     itens=cesta("itens_venda",{"Lote":lote,"Produto":por_id[lote]["nome"] if lote else "", "Quantidade":qtd,"Preço":preco}, lote and qtd<=por_id[lote]["saldo"])
     bruto=sum((i["Quantidade"]*i["Preço"] for i in itens),Decimal(0))
     desconto=dinheiro("Desconto fixo (R$)")
-    meio=st.selectbox("Pagamento",["dinheiro","pix","debito","credito"])
+    meio=st.selectbox("Forma de pagamento", ["dinheiro", "pix", "debito", "credito"],
+                      format_func={"dinheiro": "Dinheiro", "pix": "Pix", "debito": "Débito", "credito": "Crédito"}.__getitem__)
     st.metric("Total a pagar",f"R$ {bruto-desconto:.2f}")
     st.caption(f"Valor bruto: R$ {bruto:.2f}")
     if st.button("Concluir venda e registrar pagamento",type="primary",disabled=not(itens and resp and desconto<=bruto)):
@@ -232,8 +233,8 @@ def ajustar():
 
 
 def historico(pagina):
-    inicio=st.date_input("De",date.today()-timedelta(days=30))
-    fim=st.date_input("Até",date.today())
+    inicio=st.date_input("Data inicial",date.today()-timedelta(days=30))
+    fim=st.date_input("Data final",date.today())
     if inicio>fim:
         st.warning("A data final deve ser igual ou posterior à inicial.")
         return

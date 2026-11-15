@@ -16,9 +16,9 @@ MODELOS = {
         "id_categoria": "Categoria", "id_fabricante": "Fabricante", "preco_atual": "Preço de venda (R$)",
         "estoque_minimo": "Estoque mínimo", "exige_prescricao": "Exige prescrição"}),
     "Fornecedores": ("Fornecedor", "id_fornecedor", "razao_social", {
-        "razao_social": "Razão social", "cnpj": "CNPJ", "endereco": "Endereço"}),
+        "razao_social": "Razão social", "cnpj": "Cadastro Nacional da Pessoa Jurídica", "endereco": "Endereço"}),
     "Funcionários": ("Funcionario", "matricula", "nome", {
-        "nome": "Nome", "cpf": "CPF", "cargo": "Cargo", "data_admissao": "Data de admissão"}),
+        "nome": "Nome", "cpf": "Cadastro de Pessoas Físicas", "cargo": "Cargo", "data_admissao": "Data de admissão"}),
 }
 REFERENCIAS = {"id_categoria": "Categoria", "id_fabricante": "Fabricante"}
 LIMITES = {"nome": 150, "razao_social": 150, "descricao": 255, "codigo_barras": 40,
@@ -52,7 +52,7 @@ def estoque():
     linhas = ler("""
         SELECT p.nome AS Produto, l.codigo_fabricacao AS Lote, l.validade AS Validade,
                s.saldo AS Físico, p.cod_produto AS Código, p.estoque_minimo AS Mínimo,
-               (l.validade BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL 30 DAY) AS Vence_em_30_dias,
+               (l.validade BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL 30 DAY) AS `Vence em até 30 dias`,
                IF(p.ativo AND NOT p.exige_prescricao AND NOT l.bloqueado AND l.validade >= CURRENT_DATE,
                   s.saldo, 0) AS Disponível
         FROM Saldo_Lote s JOIN Lote l ON l.id_lote=s.id_lote
@@ -65,7 +65,7 @@ def estoque():
         totais[r["Código"]] = totais.get(r["Código"], 0) + r["Disponível"]
     for r in linhas:
         r["Estoque mínimo atingido"] = totais[r["Código"]] <= r["Mínimo"]
-    linhas = [r for r in linhas if (termo.casefold() in r["Produto"].casefold() or termo.casefold() in r["Lote"].casefold()) and (filtro != "Validade próxima" or r["Vence_em_30_dias"]) and (filtro != "Estoque mínimo" or r["Estoque mínimo atingido"])]
+    linhas = [r for r in linhas if (termo.casefold() in r["Produto"].casefold() or termo.casefold() in r["Lote"].casefold()) and (filtro != "Validade próxima" or r["Vence em até 30 dias"]) and (filtro != "Estoque mínimo" or r["Estoque mínimo atingido"])]
     if linhas:
         st.dataframe(linhas, hide_index=True, width="stretch")
     else:
@@ -95,10 +95,10 @@ def campo_formulario(campo, rotulo, atual, opcoes):
         registros = opcoes[campo]
         ids = [i for i,r in registros.items() if r["ativo"] or i == atual]
         return st.selectbox(rotulo, ids, index=ids.index(atual) if atual in ids else None,
-                            format_func=lambda i: registros[i]["nome"] + f" (#{i})")
+                            placeholder="Escolha uma opção", format_func=lambda i: registros[i]["nome"] + f" (#{i})")
     if campo == "cargo":
         cargos = ["Atendente", "Operador de caixa", "Gerente", "Farmacêutico"]
-        return st.selectbox(rotulo, cargos, index=cargos.index(atual) if atual in cargos else None)
+        return st.selectbox(rotulo, cargos, placeholder="Escolha um cargo", index=cargos.index(atual) if atual in cargos else None)
     if campo == "exige_prescricao":
         return int(st.checkbox(rotulo, value=bool(atual)))
     if campo == "estoque_minimo":
@@ -121,7 +121,7 @@ def validar(dados):
             numero = re.sub(r"[./\s-]", "", valor)
             tamanho = 11 if chave == "cpf" else 14
             if not re.fullmatch(r"[0-9]{%d}" % tamanho, numero):
-                raise ValueError(f"Informe {tamanho} dígitos no {chave.upper()}.")
+                raise ValueError(f"Informe {tamanho} dígitos no documento informado.")
             dados[chave] = numero
         elif chave == "preco_atual":
             if not re.fullmatch(r"[0-9]{1,10}([.,][0-9]{1,2})?", valor):
@@ -215,7 +215,7 @@ def cadastros(pagina):
         params.append(int(situacao=="Ativos"))
     for c, valores in opcoes.items():
         filtro = st.selectbox("Filtrar por " + campos[c].lower(), list(valores), index=None,
-                              format_func=lambda i, v=valores: v[i]["nome"] + f" (#{i})")
+                              placeholder="Escolha uma opção", format_func=lambda i, v=valores: v[i]["nome"] + f" (#{i})")
         if filtro is not None:
             filtros.append(f"{c}=%s")
             params.append(filtro)
@@ -234,7 +234,7 @@ def cadastros(pagina):
     if tarefa == "Consultar" and tabela != "Fornecedor":
         return
     por_id = {r[pk]:r for r in registros}
-    codigo = st.selectbox("Selecionar cadastro", list(por_id), index=None,
+    codigo = st.selectbox("Selecionar cadastro", list(por_id), index=None, placeholder="Escolha um cadastro",
                           format_func=lambda i: f"{por_id[i][nome]} (#{i})")
     if codigo is not None:
         registro = por_id[codigo]
