@@ -107,6 +107,18 @@ def receber():
         finalizar(f"Compra #{compra} recebida.")
 
 
+class CompraAlterada(Exception):
+    """A compra mudou no banco depois que o formulário foi aberto."""
+
+
+def limpar_correcao():
+    # Esquece os valores guardados e os campos digitados da compra aberta.
+    st.session_state.pop("corrigir_aberta", None)
+    st.session_state.pop("corrigir_originais", None)
+    for chave in [k for k in st.session_state if k.startswith(("cq_", "cc_"))]:
+        del st.session_state[chave]
+
+
 def corrigir():
     # Só compra PENDENTE pode ser corrigida ou excluída. Depois do recebimento
     # os triggers do banco recusam qualquer alteração (o histórico é imutável).
@@ -116,25 +128,50 @@ def corrigir():
         return
     itens = ler("SELECT i.linha,i.qtd_comprada,i.custo_unitario,p.nome FROM Item_Compra i JOIN Produto p USING(cod_produto) WHERE id_compra=%s ORDER BY linha",(compra,))
 
+    # Guarda os valores de quando a compra foi aberta. Se outra pessoa salvar
+    # antes, o UPDATE abaixo não encontra mais esses valores e nada é gravado.
+    if st.session_state.get("corrigir_aberta") != compra:
+        limpar_correcao()
+        st.session_state["corrigir_aberta"] = compra
+        st.session_state["corrigir_originais"] = {i["linha"]: (i["qtd_comprada"], i["custo_unitario"]) for i in itens}
+    originais = st.session_state["corrigir_originais"]
+
     st.subheader("Corrigir quantidade ou custo")
     with st.form(f"corrigir_{compra}"):
         novos = []
         for i in itens:
+            qtd_original, custo_original = originais.get(i["linha"], (i["qtd_comprada"], i["custo_unitario"]))
             cols = st.columns([3,1,1])
             cols[0].markdown(f"**{i['linha']}.** {i['nome']}")
-            qtd = cols[1].number_input("Quantidade",1,value=i["qtd_comprada"],key=f"cq_{compra}_{i['linha']}")
-            custo = cols[2].number_input("Custo (R$)",0.01,value=float(i["custo_unitario"]),step=0.01,format="%.2f",key=f"cc_{compra}_{i['linha']}")
-            novos.append((qtd,Decimal(str(round(custo,2))),i))
+            qtd = cols[1].number_input("Quantidade",1,value=qtd_original,key=f"cq_{compra}_{i['linha']}")
+            custo = cols[2].number_input("Custo (R$)",0.01,value=float(custo_original),step=0.01,format="%.2f",key=f"cc_{compra}_{i['linha']}")
+            novos.append((qtd,Decimal(str(round(custo,2))),i["linha"]))
         salvar = st.form_submit_button("Salvar correções",type="primary")
     if salvar:
-        alterados = [(q,c,i) for q,c,i in novos if q!=i["qtd_comprada"] or c!=i["custo_unitario"]]
+        alterados = [(q,c,linha) for q,c,linha in novos if linha not in originais or (q,c)!=originais[linha]]
         if not alterados:
             st.info("Nenhum valor foi alterado.")
         else:
-            with cursor_banco() as c:
-                for q,custo,i in alterados:
-                    c.execute("UPDATE Item_Compra SET qtd_comprada=%s,custo_unitario=%s WHERE id_compra=%s AND linha=%s",(q,custo,compra,i["linha"]))
-            finalizar(f"Compra #{compra} corrigida ({len(alterados)} item(ns)).")
+            try:
+                with cursor_banco() as c:
+                    for q,custo,linha in alterados:
+                        if linha not in originais:
+                            raise CompraAlterada()
+                        qtd_original, custo_original = originais[linha]
+                        c.execute("UPDATE Item_Compra SET qtd_comprada=%s,custo_unitario=%s "
+                                  "WHERE id_compra=%s AND linha=%s AND qtd_comprada=%s AND custo_unitario=%s",
+                                  (q,custo,compra,linha,qtd_original,custo_original))
+                        if c.rowcount != 1:
+                            raise CompraAlterada()   # sai sem COMMIT: nenhuma linha fica gravada
+            except CompraAlterada:
+                st.error("Outra pessoa alterou esta compra enquanto você editava. Nada foi salvo. "
+                         "Clique em **Recarregar compra** para ver os valores atuais.")
+            else:
+                limpar_correcao()
+                finalizar(f"Compra #{compra} corrigida ({len(alterados)} item(ns)).")
+    if st.button("Recarregar compra"):
+        limpar_correcao()
+        st.rerun()
 
     st.subheader("Excluir compra")
     st.caption("Use quando a compra foi lançada por engano. Ela some do sistema, pois ainda não afetou o estoque.")
@@ -144,6 +181,7 @@ def corrigir():
             c.execute("DELETE FROM Distribuicao WHERE id_compra=%s",(compra,))
             c.execute("DELETE FROM Item_Compra WHERE id_compra=%s",(compra,))
             c.execute("DELETE FROM Compra WHERE id_compra=%s",(compra,))
+        limpar_correcao()
         finalizar(f"Compra #{compra} excluída.")
 
 
