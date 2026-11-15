@@ -123,12 +123,15 @@ GROUP BY f.id_fornecedor, f.razao_social
 ORDER BY valor_total DESC""", False),
 
     ("Clientes sem compra",
-     "Clientes ativos que nunca compraram. Demonstra LEFT JOIN + IS NULL (anti-join).",
+     "Clientes ativos sem nenhuma venda concluída (vendas em aberto ou canceladas não contam). "
+     "Demonstra NOT EXISTS sobre a view Venda_Resumo.",
      """
 SELECT c.id_cliente, c.nome, c.telefone, c.email
 FROM Cliente c
-LEFT JOIN Venda v ON v.id_cliente = c.id_cliente
-WHERE v.id_venda IS NULL AND c.ativo = 1""", False),
+WHERE c.ativo = 1
+  AND NOT EXISTS (SELECT 1 FROM Venda_Resumo r
+                  WHERE r.id_cliente = c.id_cliente AND r.situacao = 'concluída')
+ORDER BY c.nome""", False),
 ]
 
 

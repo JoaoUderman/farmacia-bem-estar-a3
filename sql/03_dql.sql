@@ -212,14 +212,17 @@ ORDER BY c.data_compra;
 
 
 -- ---------------------------------------------------------------------
--- Q11. CLIENTES ATIVOS QUE NUNCA COMPRARAM
--- Demonstra: LEFT JOIN + IS NULL (anti-join)
+-- Q11. CLIENTES ATIVOS SEM NENHUMA VENDA CONCLUÍDA
+-- Venda em aberto ou cancelada não conta como compra.
+-- Demonstra: NOT EXISTS (subconsulta correlacionada) sobre uma view
 -- ---------------------------------------------------------------------
 SELECT c.id_cliente, c.nome, c.telefone, c.email
 FROM Cliente c
-LEFT JOIN Venda v ON v.id_cliente = c.id_cliente
-WHERE v.id_venda IS NULL
-  AND c.ativo = 1;
+WHERE c.ativo = 1
+  AND NOT EXISTS (SELECT 1 FROM Venda_Resumo r
+                  WHERE r.id_cliente = c.id_cliente
+                    AND r.situacao = 'concluída')
+ORDER BY c.nome;
 
 
 -- ---------------------------------------------------------------------
