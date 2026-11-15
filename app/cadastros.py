@@ -96,6 +96,9 @@ def campo_formulario(campo, rotulo, atual, opcoes):
         ids = [i for i,r in registros.items() if r["ativo"] or i == atual]
         return st.selectbox(rotulo, ids, index=ids.index(atual) if atual in ids else None,
                             format_func=lambda i: registros[i]["nome"] + f" (#{i})")
+    if campo == "cargo":
+        cargos = ["Atendente", "Operador de caixa", "Gerente", "Farmacêutico"]
+        return st.selectbox(rotulo, cargos, index=cargos.index(atual) if atual in cargos else None)
     if campo == "exige_prescricao":
         return int(st.checkbox(rotulo, value=bool(atual)))
     if campo == "estoque_minimo":
