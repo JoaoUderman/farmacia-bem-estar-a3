@@ -191,11 +191,39 @@ def vendas():
     lotes=ler("SELECT l.id_lote,p.nome,l.codigo_fabricacao,p.preco_atual,s.saldo FROM Lote l JOIN Produto p USING(cod_produto) JOIN Saldo_Lote s USING(id_lote) WHERE p.ativo AND NOT p.exige_prescricao AND NOT l.bloqueado AND l.validade>=CURRENT_DATE AND s.saldo>0 ORDER BY p.nome,l.validade")
     por_id={r["id_lote"]:r for r in lotes}
     lote=st.selectbox("Produto e lote", list(por_id),format_func=lambda k:f"{por_id[k]['nome']} · {por_id[k]['codigo_fabricacao']} · saldo {por_id[k]['saldo']}")
-    qtd=st.number_input("Unidades",1,step=1)
-    preco=Decimal(str(st.number_input("Preço unitário (R$)",0.0,value=float(por_id[lote]["preco_atual"]) if lote else 0.0,step=.01,key=f"preco_{lote}")))
-    itens=cesta("itens_venda",{"Lote":lote,"Produto":por_id[lote]["nome"] if lote else "", "Quantidade":qtd,"Preço":preco}, lote and qtd<=por_id[lote]["saldo"])
-    bruto=sum((i["Quantidade"]*i["Preço"] for i in itens),Decimal(0))
-    desconto=dinheiro("Desconto fixo (R$)")
+    passo = st.selectbox("Passo dos botões + e − (R$)", [0.01, 0.10, 0.50, 1.00, 5.00],
+                         index=3, format_func=lambda v: f"{v:.2f}".replace(".", ","))
+    itens = st.session_state.setdefault("itens_venda", [])
+    if lote is not None:
+        atual = next((i for i in itens if i["Lote"] == lote), None)
+        saldo = int(por_id[lote]["saldo"])
+        qtd = st.number_input("Unidades", 1, saldo, value=min(atual["Quantidade"], saldo) if atual else 1,
+                              step=1, key=f"venda_qtd_{lote}")
+        preco = st.number_input("Preço unitário (R$)", min_value=0.0,
+                                value=float(atual["Preço"] if atual else por_id[lote]["preco_atual"]),
+                                step=passo, format="%.2f", key=f"venda_preco_{lote}")
+        item = {"Lote": lote, "Produto": por_id[lote]["nome"], "Quantidade": qtd,
+                "Preço": Decimal(str(preco)).quantize(Decimal("0.01"))}
+        if atual is not None:
+            atual.update(item)
+            st.caption("As alterações deste lote já aparecem no carrinho.")
+        elif st.button("Adicionar item"):
+            itens.append(item)
+            st.rerun()
+    if itens:
+        st.dataframe([dict(i, Subtotal=i["Quantidade"] * i["Preço"]) for i in itens],
+                     hide_index=True, width="stretch")
+        remover = st.selectbox("Linha a remover", range(len(itens)), index=None,
+                               format_func=lambda n: f"{n+1} · {itens[n]['Produto']}")
+        if st.button("Remover linha", disabled=remover is None):
+            itens.pop(remover)
+            st.rerun()
+    bruto = sum((i["Quantidade"] * i["Preço"] for i in itens), Decimal(0))
+    if st.session_state.get("venda_desconto", 0) > float(bruto):
+        st.session_state["venda_desconto"] = float(bruto)
+    desconto = Decimal(str(st.number_input("Desconto fixo (R$)", min_value=0.0,
+                           max_value=float(bruto), step=passo, format="%.2f",
+                           key="venda_desconto", disabled=not itens))).quantize(Decimal("0.01"))
     meio=st.selectbox("Forma de pagamento", ["dinheiro", "pix", "debito", "credito"],
                       format_func={"dinheiro": "Dinheiro", "pix": "Pix", "debito": "Débito", "credito": "Crédito"}.__getitem__)
     st.metric("Total a pagar",f"R$ {bruto-desconto:.2f}")
