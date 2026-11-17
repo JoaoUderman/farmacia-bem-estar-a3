@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 from decimal import Decimal
 import streamlit as st
+from interface import numero_com_passo, MAX_DINHEIRO, MAX_INTEIRO
 from cadastros import cursor_banco, ler
 
 
@@ -12,10 +13,6 @@ def escolha(rotulo, sql, params=(), opcional=False):
 
 def funcionario():
     return escolha("Funcionário responsável", "SELECT matricula id,nome FROM Funcionario WHERE ativo ORDER BY nome")
-
-
-def dinheiro(rotulo, valor=0):
-    return Decimal(str(st.number_input(rotulo, min_value=0.0, value=float(valor), step=0.01, format="%.2f")))
 
 
 def finalizar(msg, chave=None):
@@ -43,7 +40,7 @@ def compras():
     resp = funcionario()
     dia = st.date_input("Data da compra", max_value=date.today())
     produto = escolha("Produto", "SELECT cod_produto id,nome FROM Produto WHERE ativo ORDER BY nome")
-    qtd = st.number_input("Quantidade adquirida", 1, step=1)
+    qtd = numero_com_passo("Quantidade adquirida", "compra_qtd", 1)
     # Sugere o custo da última compra RECEBIDA do produto (compra pendente
     # ainda pode mudar). O valor continua editável: cada compra guarda o seu.
     ultimo = ler("""SELECT i.custo_unitario, i.id_compra, r.confirmado_em
@@ -51,7 +48,8 @@ def compras():
                     WHERE i.cod_produto = %s
                     ORDER BY r.confirmado_em DESC, i.id_compra DESC, i.linha DESC
                     LIMIT 1""", (produto,)) if produto else []
-    custo = dinheiro("Custo unitário (R$)", ultimo[0]["custo_unitario"] if ultimo else 0)
+    custo = numero_com_passo("Custo unitário (R$)", f"compra_custo_{produto}", 0.0,
+                            value=float(ultimo[0]["custo_unitario"]) if ultimo else 0.0)
     if ultimo:
         st.caption(f"Sugestão: custo da última compra recebida (#{ultimo[0]['id_compra']}, "
                    f"recebida em {ultimo[0]['confirmado_em']:%d/%m/%Y}). Altere se o valor da nota for outro.")
@@ -79,7 +77,7 @@ def receber():
     for i in itens:
         st.subheader(f"{i['nome']} · {i['qtd_comprada']} unidades")
         chave = f"rec_{compra}_{i['linha']}"
-        n = st.number_input("Número de lotes",1,i["qtd_comprada"],key=chave)
+        n = numero_com_passo("Número de lotes", chave, 1, i["qtd_comprada"])
         total = 0
         for j in range(n):
             k = f"{chave}_{j}"
@@ -87,7 +85,10 @@ def receber():
             lote = cols[0].text_input("Código de fabricação",key=k,max_chars=60).strip()
             validade = cols[1].date_input("Validade",value=None,key=k+"v")
             fab = cols[2].date_input("Fabricação (opcional)",value=None,key=k+"f")
-            qtd = cols[3].number_input("Unidades",1,i["qtd_comprada"],value=i["qtd_comprada"] if n==1 else 1,key=k+"q")
+            with cols[3]:
+                restante = i["qtd_comprada"] - total - (n - j - 1)
+                qtd = numero_com_passo("Unidades", k+"q", 1, restante,
+                                       value=restante if j == n-1 else 1)
             total += qtd
             completo = completo and bool(lote and validade and (not fab or fab<=validade))
             distribuicoes.append((i,lote,validade,fab,qtd))
@@ -137,16 +138,18 @@ def corrigir():
     originais = st.session_state["corrigir_originais"]
 
     st.subheader("Corrigir quantidade ou custo")
-    with st.form(f"corrigir_{compra}"):
+    with st.container():
         novos = []
         for i in itens:
             qtd_original, custo_original = originais.get(i["linha"], (i["qtd_comprada"], i["custo_unitario"]))
-            cols = st.columns([3,1,1])
+            cols = st.columns([2,2,2])
             cols[0].markdown(f"**{i['linha']}.** {i['nome']}")
-            qtd = cols[1].number_input("Quantidade",1,value=qtd_original,key=f"cq_{compra}_{i['linha']}")
-            custo = cols[2].number_input("Custo (R$)",0.01,value=float(custo_original),step=0.01,format="%.2f",key=f"cc_{compra}_{i['linha']}")
+            with cols[1]:
+                qtd = numero_com_passo("Quantidade", f"cq_{compra}_{i['linha']}", 1, value=qtd_original)
+            with cols[2]:
+                custo = numero_com_passo("Custo (R$)", f"cc_{compra}_{i['linha']}", 0.01, value=float(custo_original))
             novos.append((qtd,Decimal(str(round(custo,2))),i["linha"]))
-        salvar = st.form_submit_button("Salvar correções",type="primary")
+        salvar = st.button("Salvar correções",type="primary")
     if salvar:
         alterados = [(q,c,linha) for q,c,linha in novos if linha not in originais or (q,c)!=originais[linha]]
         if not alterados:
@@ -178,23 +181,19 @@ def corrigir():
     certeza = st.checkbox(f"Confirmo que quero excluir a compra #{compra}",key=f"ce_{compra}")
     if st.button("Excluir compra pendente",disabled=not certeza):
         with cursor_banco() as c:
+            c.execute("SELECT id_compra FROM Compra WHERE id_compra=%s FOR UPDATE", (compra,))
+            if not c.fetchone():
+                raise ValueError("Esta compra já foi excluída.")
+            c.execute("SELECT linha,qtd_comprada,custo_unitario FROM Item_Compra "
+                      "WHERE id_compra=%s FOR UPDATE", (compra,))
+            atuais = {i["linha"]: (i["qtd_comprada"], i["custo_unitario"]) for i in c.fetchall()}
+            if atuais != originais:
+                raise ValueError("A compra foi alterada. Recarregue os itens antes de excluir.")
             c.execute("DELETE FROM Distribuicao WHERE id_compra=%s",(compra,))
             c.execute("DELETE FROM Item_Compra WHERE id_compra=%s",(compra,))
             c.execute("DELETE FROM Compra WHERE id_compra=%s",(compra,))
         limpar_correcao()
         finalizar(f"Compra #{compra} excluída.")
-
-
-def valor_com_passo(rotulo, chave_passo, **opcoes):
-    with st.container(horizontal=True, wrap=False, vertical_alignment="bottom", gap="xsmall"):
-        campo = st.empty()
-        passo = st.selectbox(
-            f"Incremento de {rotulo}", [0.01, 0.10, 0.50, 1.00, 5.00],
-            index=3, key=chave_passo, label_visibility="collapsed", width=90,
-            format_func=lambda v: f"{v:.2f}".replace(".", ","),
-            disabled=opcoes.get("disabled", False),
-        )
-        return campo.number_input(rotulo, min_value=0.0, format="%.2f", step=passo, **opcoes)
 
 
 def vendas():
@@ -207,11 +206,10 @@ def vendas():
     if lote is not None:
         atual = next((i for i in itens if i["Lote"] == lote), None)
         saldo = int(por_id[lote]["saldo"])
-        qtd = st.number_input("Unidades", 1, saldo, value=min(atual["Quantidade"], saldo) if atual else 1,
-                              step=1, key=f"venda_qtd_{lote}")
-        preco = valor_com_passo("Preço unitário (R$)", "passo_preco",
-                                value=float(atual["Preço"] if atual else por_id[lote]["preco_atual"]),
-                                key=f"venda_preco_{lote}")
+        qtd = numero_com_passo("Unidades", f"venda_qtd_{lote}", 1, min(saldo, MAX_INTEIRO),
+                              value=atual["Quantidade"] if atual else 1)
+        preco = numero_com_passo("Preço unitário (R$)", f"venda_preco_{lote}", 0.0,
+                                value=float(atual["Preço"] if atual else por_id[lote]["preco_atual"]))
         item = {"Lote": lote, "Produto": por_id[lote]["nome"], "Quantidade": qtd,
                 "Preço": Decimal(str(preco)).quantize(Decimal("0.01"))}
         if atual is not None:
@@ -229,16 +227,24 @@ def vendas():
             itens.pop(remover)
             st.rerun()
     bruto = sum((i["Quantidade"] * i["Preço"] for i in itens), Decimal(0))
-    if st.session_state.get("venda_desconto", 0) > float(bruto):
-        st.session_state["venda_desconto"] = float(bruto)
-    desconto = Decimal(str(valor_com_passo("Desconto fixo (R$)", "passo_desconto",
-                           max_value=float(bruto),
-                           key="venda_desconto", disabled=not itens))).quantize(Decimal("0.01"))
+    desconto = Decimal(str(numero_com_passo("Desconto fixo (R$)", "venda_desconto", 0.0,
+                           min(float(bruto), MAX_DINHEIRO), disabled=not itens))).quantize(Decimal("0.01"))
     meio=st.selectbox("Forma de pagamento", ["dinheiro", "pix", "debito", "credito"],
                       format_func={"dinheiro": "Dinheiro", "pix": "Pix", "debito": "Débito", "credito": "Crédito"}.__getitem__)
     st.metric("Total a pagar",f"R$ {bruto-desconto:.2f}")
     st.caption(f"Valor bruto: R$ {bruto:.2f}")
-    if st.button("Concluir venda e registrar pagamento",type="primary",disabled=not(itens and resp and desconto<=bruto)):
+    demanda = {}
+    for item in itens:
+        lid = item["Lote"]
+        demanda[lid] = demanda.get(lid, 0) + item["Quantidade"]
+    estoque_ok = all(lid in por_id and qtd_lote <= por_id[lid]["saldo"]
+                     for lid, qtd_lote in demanda.items())
+    if not estoque_ok:
+        st.warning("O saldo ou a disponibilidade de um lote mudou. Revise os itens do carrinho.")
+    total_ok = 0 <= bruto - desconto <= Decimal(str(MAX_DINHEIRO))
+    if not total_ok:
+        st.warning("O total a pagar excede o limite do campo de pagamento.")
+    if st.button("Concluir venda e registrar pagamento",type="primary",disabled=not(itens and resp and estoque_ok and total_ok)):
         with cursor_banco() as c:
             c.execute("INSERT INTO Venda (data_hora,matricula_vendedor,id_cliente,desconto_fixo) VALUES (NOW(),%s,%s,%s)",(resp,cliente,desconto))
             codigo=c.lastrowid
@@ -259,10 +265,19 @@ def cancelar():
 
 
 def ajustar():
-    lote=escolha("Produto e lote","SELECT l.id_lote id,CONCAT(p.nome,' · ',l.codigo_fabricacao,' · saldo ',s.saldo) nome FROM Lote l JOIN Produto p USING(cod_produto) JOIN Saldo_Lote s USING(id_lote)")
+    lotes = {r["id_lote"]: r for r in ler("SELECT l.id_lote,p.nome,l.codigo_fabricacao,s.saldo "
+             "FROM Lote l JOIN Produto p USING(cod_produto) JOIN Saldo_Lote s USING(id_lote)")}
+    lote = st.selectbox("Produto e lote", list(lotes), format_func=lambda k:
+                        f"{lotes[k]['nome']} · {lotes[k]['codigo_fabricacao']} · saldo {lotes[k]['saldo']}")
     resp=funcionario()
     natureza=st.selectbox("Tipo de ocorrência",["perda","ajuste positivo","ajuste negativo"])
-    qtd=st.number_input("Quantidade",1,step=1)
+    limite = MAX_INTEIRO
+    if lote and natureza != "ajuste positivo":
+        limite = min(int(lotes[lote]["saldo"]), MAX_INTEIRO)
+    if not lote or limite < 1:
+        st.info("Selecione um lote com saldo para registrar a saída." if lote else "Nenhum lote cadastrado.")
+        return
+    qtd = numero_com_passo("Quantidade", f"ajuste_qtd_{lote}", 1, limite)
     motivo=st.text_area("Motivo",max_chars=255).strip()
     if st.button("Registrar ocorrência",type="primary",disabled=not(lote and resp and motivo)):
         with cursor_banco() as c:

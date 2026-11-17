@@ -39,3 +39,26 @@ def barra(tabela):
         limpar()
     return st.segmented_control("Ações do cadastro", ["Consultar", "Cadastrar", "Editar", "Inativar"],
                                 default="Consultar", key=chave, on_change=limpar, width="stretch") or "Consultar"
+
+MAX_INTEIRO = 2147483647
+MAX_DINHEIRO = 9999999999.99
+
+
+def numero_com_passo(rotulo, chave, minimo, maximo=None, *, value=None, disabled=False):
+    inteiro = isinstance(minimo, int)
+    passos = [1, 5, 10, 50, 100] if inteiro else [0.01, 0.10, 0.50, 1.00, 5.00]
+    if maximo is None:
+        maximo = MAX_INTEIRO if inteiro else MAX_DINHEIRO
+    inicial = min(maximo, max(minimo, minimo if value is None else value))
+    # Um recebimento ou uma venda concorrente pode reduzir o limite entre duas interações.
+    anterior = st.session_state.get(chave, inicial)
+    st.session_state[chave] = min(maximo, max(minimo, inicial if anterior is None else anterior))
+    with st.container(horizontal=True, wrap=False, vertical_alignment="bottom", gap="xsmall"):
+        campo = st.empty()
+        passo = st.selectbox(f"Incremento de {rotulo}", passos, index=0 if inteiro else 3,
+                             key=f"passo_{chave}", label_visibility="collapsed", width=90,
+                             format_func=str if inteiro else lambda v: f"{v:.2f}".replace(".", ","),
+                             disabled=disabled)
+        return campo.number_input(rotulo, min_value=minimo, max_value=maximo,
+                                  step=passo, format="%d" if inteiro else "%.2f", key=chave,
+                                  disabled=disabled)

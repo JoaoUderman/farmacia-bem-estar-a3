@@ -5,7 +5,7 @@ import re
 
 import mysql.connector
 import streamlit as st
-from interface import barra
+from interface import barra, numero_com_passo
 
 # Os nomes usados na montagem do SQL vêm exclusivamente deste catálogo.
 MODELOS = {
@@ -90,7 +90,7 @@ def ler_contatos(texto):
     return contatos
 
 
-def campo_formulario(campo, rotulo, atual, opcoes):
+def campo_formulario(campo, rotulo, atual, opcoes, registro):
     if campo in REFERENCIAS:
         registros = opcoes[campo]
         ids = [i for i,r in registros.items() if r["ativo"] or i == atual]
@@ -102,7 +102,9 @@ def campo_formulario(campo, rotulo, atual, opcoes):
     if campo == "exige_prescricao":
         return int(st.checkbox(rotulo, value=bool(atual)))
     if campo == "estoque_minimo":
-        return st.number_input(rotulo, min_value=0, max_value=2147483647, value=atual or 0, step=1)
+        return numero_com_passo(rotulo, f"minimo_{registro}", 0, value=atual or 0)
+    if campo == "preco_atual":
+        return str(numero_com_passo(rotulo, f"preco_{registro}", 0.0, value=float(atual or 0)))
     if campo == "data_admissao":
         return st.date_input(rotulo, value=atual or date.today(), min_value=date(1900,1,1),
                              max_value=date.today(), format="DD/MM/YYYY")
@@ -183,13 +185,16 @@ def cadastros(pagina):
                 voltar("Registro inativado.")
         else:
             st.subheader("Editar cadastro" if original else "Novo cadastro")
-            with st.form(f"form_{tabela}_{original.get(pk,'novo')}"):
-                dados = {c: campo_formulario(c,rotulo,original.get(c),opcoes) for c,rotulo in campos.items()}
+            registro = original.get(pk, "novo")
+            formulario = f"form_{tabela}_{registro}"
+            with (st.container(key=formulario) if tabela == "Produto" else st.form(formulario)):
+                dados = {c: campo_formulario(c,rotulo,original.get(c),opcoes,registro) for c,rotulo in campos.items()}
                 texto = ""
                 if tabela == "Fornecedor":
                     texto = st.text_area("Contatos (um por linha, no formato tipo: valor)",
                                          "\n".join(f"{r['tipo']}: {r['valor']}" for r in anteriores))
-                enviar = st.form_submit_button("Salvar", type="primary")
+                botao = st.button if tabela == "Produto" else st.form_submit_button
+                enviar = botao("Salvar", type="primary")
             if enviar:
                 try:
                     validar(dados)
