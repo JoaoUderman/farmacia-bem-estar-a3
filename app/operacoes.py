@@ -185,23 +185,33 @@ def corrigir():
         finalizar(f"Compra #{compra} excluída.")
 
 
+def valor_com_passo(rotulo, chave_passo, **opcoes):
+    with st.container(horizontal=True, wrap=False, vertical_alignment="bottom", gap="xsmall"):
+        campo = st.empty()
+        passo = st.selectbox(
+            f"Incremento de {rotulo}", [0.01, 0.10, 0.50, 1.00, 5.00],
+            index=3, key=chave_passo, label_visibility="collapsed", width=90,
+            format_func=lambda v: f"{v:.2f}".replace(".", ","),
+            disabled=opcoes.get("disabled", False),
+        )
+        return campo.number_input(rotulo, min_value=0.0, format="%.2f", step=passo, **opcoes)
+
+
 def vendas():
     resp=funcionario()
     cliente=escolha("Cliente (opcional)", "SELECT id_cliente id,nome FROM Cliente WHERE ativo ORDER BY nome",opcional=True)
     lotes=ler("SELECT l.id_lote,p.nome,l.codigo_fabricacao,p.preco_atual,s.saldo FROM Lote l JOIN Produto p USING(cod_produto) JOIN Saldo_Lote s USING(id_lote) WHERE p.ativo AND NOT p.exige_prescricao AND NOT l.bloqueado AND l.validade>=CURRENT_DATE AND s.saldo>0 ORDER BY p.nome,l.validade")
     por_id={r["id_lote"]:r for r in lotes}
     lote=st.selectbox("Produto e lote", list(por_id),format_func=lambda k:f"{por_id[k]['nome']} · {por_id[k]['codigo_fabricacao']} · saldo {por_id[k]['saldo']}")
-    passo = st.selectbox("Passo dos botões + e − (R$)", [0.01, 0.10, 0.50, 1.00, 5.00],
-                         index=3, format_func=lambda v: f"{v:.2f}".replace(".", ","))
     itens = st.session_state.setdefault("itens_venda", [])
     if lote is not None:
         atual = next((i for i in itens if i["Lote"] == lote), None)
         saldo = int(por_id[lote]["saldo"])
         qtd = st.number_input("Unidades", 1, saldo, value=min(atual["Quantidade"], saldo) if atual else 1,
                               step=1, key=f"venda_qtd_{lote}")
-        preco = st.number_input("Preço unitário (R$)", min_value=0.0,
+        preco = valor_com_passo("Preço unitário (R$)", "passo_preco",
                                 value=float(atual["Preço"] if atual else por_id[lote]["preco_atual"]),
-                                step=passo, format="%.2f", key=f"venda_preco_{lote}")
+                                key=f"venda_preco_{lote}")
         item = {"Lote": lote, "Produto": por_id[lote]["nome"], "Quantidade": qtd,
                 "Preço": Decimal(str(preco)).quantize(Decimal("0.01"))}
         if atual is not None:
@@ -221,8 +231,8 @@ def vendas():
     bruto = sum((i["Quantidade"] * i["Preço"] for i in itens), Decimal(0))
     if st.session_state.get("venda_desconto", 0) > float(bruto):
         st.session_state["venda_desconto"] = float(bruto)
-    desconto = Decimal(str(st.number_input("Desconto fixo (R$)", min_value=0.0,
-                           max_value=float(bruto), step=passo, format="%.2f",
+    desconto = Decimal(str(valor_com_passo("Desconto fixo (R$)", "passo_desconto",
+                           max_value=float(bruto),
                            key="venda_desconto", disabled=not itens))).quantize(Decimal("0.01"))
     meio=st.selectbox("Forma de pagamento", ["dinheiro", "pix", "debito", "credito"],
                       format_func={"dinheiro": "Dinheiro", "pix": "Pix", "debito": "Débito", "credito": "Crédito"}.__getitem__)
