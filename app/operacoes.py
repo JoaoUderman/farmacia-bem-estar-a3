@@ -1,3 +1,6 @@
+# Operações do dia a dia: compras, recebimento, correção de compra, vendas,
+# cancelamento, perdas e ajustes, e os históricos. Cada gravação roda numa
+# transação (cursor_banco); se um trigger recusar, nada é gravado.
 from datetime import date, timedelta
 from decimal import Decimal
 import streamlit as st
@@ -5,16 +8,19 @@ from interface import numero_com_passo, MAX_DINHEIRO, MAX_INTEIRO
 from cadastros import cursor_banco, ler
 
 
+# Selectbox preenchido por um SELECT que devolve as colunas "id" e "nome".
 def escolha(rotulo, sql, params=(), opcional=False):
     opcoes = {r["id"]: r["nome"] for r in ler(sql, params)}
     return st.selectbox(rotulo, list(opcoes), index=None if opcional or not opcoes else 0,
                         format_func=lambda i: f"{opcoes[i]} · #{i}", placeholder="Selecionar")
 
 
+# Lista só funcionários ativos (os triggers também exigem isso).
 def funcionario():
     return escolha("Funcionário responsável", "SELECT matricula id,nome FROM Funcionario WHERE ativo ORDER BY nome")
 
 
+# Depois de gravar: limpa o carrinho/formulário e recarrega a tela com a mensagem.
 def finalizar(msg, chave=None):
     if chave:
         st.session_state.pop(chave, None)
@@ -22,6 +28,7 @@ def finalizar(msg, chave=None):
     st.rerun()
 
 
+# Lista de itens da compra guardada na sessão, com adicionar e remover linha.
 def cesta(chave, item, pronto):
     itens = st.session_state.setdefault(chave, [])
     if st.button("Adicionar item", disabled=not pronto):
@@ -35,6 +42,8 @@ def cesta(chave, item, pronto):
     return itens
 
 
+# Registrar compra: grava Compra + Item_Compra. O estoque ainda NÃO aumenta;
+# isso só acontece em "Receber compra", quando os lotes são informados.
 def compras():
     fornecedor = escolha("Fornecedor", "SELECT id_fornecedor id,razao_social nome FROM Fornecedor WHERE ativo ORDER BY nome")
     resp = funcionario()
@@ -65,6 +74,9 @@ def compras():
         finalizar(f"Compra #{codigo} registrada. Abra Receber compra para distribuir os itens por lote.", "itens_compra")
 
 
+# Receber compra: para cada item, informa em quais lotes chegou (código, validade,
+# quantidade). Grava Lote + Distribuicao + Recebimento numa transação; o trigger
+# do Recebimento confere se a soma dos lotes bate com a quantidade comprada.
 def receber():
     compra = escolha("Compra pendente", "SELECT c.id_compra id,f.razao_social nome FROM Compra c JOIN Fornecedor f USING(id_fornecedor) LEFT JOIN Recebimento r USING(id_compra) WHERE r.id_compra IS NULL")
     if not compra:
@@ -97,6 +109,7 @@ def receber():
     if st.button("Confirmar recebimento integral",type="primary",disabled=not (completo and resp)):
         with cursor_banco() as c:
             for i,lote,validade,fab,qtd in distribuicoes:
+                # Se o lote já existe (mesmo produto e código), reaproveita o id dele.
                 c.execute("INSERT INTO Lote (cod_produto,codigo_fabricacao,validade,fabricado_em,bloqueado) VALUES (%s,%s,%s,%s,0) ON DUPLICATE KEY UPDATE id_lote=LAST_INSERT_ID(id_lote)",(i["cod_produto"],lote,validade,fab))
                 lid=c.lastrowid
                 c.execute("SELECT validade,fabricado_em FROM Lote WHERE id_lote=%s",(lid,))
@@ -180,6 +193,7 @@ def corrigir():
     st.caption("Use quando a compra foi lançada por engano. O registro será excluído, pois ainda não afetou o estoque.")
     certeza = st.checkbox(f"Confirmo que quero excluir a compra #{compra}",key=f"ce_{compra}")
     if st.button("Excluir compra pendente",disabled=not certeza):
+        # Exclusão física (DELETE): permitida só porque a compra ainda não mexeu no estoque.
         with cursor_banco() as c:
             c.execute("SELECT id_compra FROM Compra WHERE id_compra=%s FOR UPDATE", (compra,))
             if not c.fetchone():
@@ -196,9 +210,13 @@ def corrigir():
         finalizar(f"Compra #{compra} excluída.")
 
 
+# Registrar venda: monta o carrinho por lote e grava Venda + Item_Venda + Pagamento
+# numa transação só. O trigger do Pagamento confere validade, bloqueio, receita,
+# saldo e valor; se algo falhar, a venda inteira é desfeita.
 def vendas():
     resp=funcionario()
     cliente=escolha("Cliente (opcional)", "SELECT id_cliente id,nome FROM Cliente WHERE ativo ORDER BY nome",opcional=True)
+    # Só aparecem lotes vendáveis: produto ativo, sem receita, lote liberado, na validade e com saldo.
     lotes=ler("SELECT l.id_lote,p.nome,l.codigo_fabricacao,p.preco_atual,s.saldo FROM Lote l JOIN Produto p USING(cod_produto) JOIN Saldo_Lote s USING(id_lote) WHERE p.ativo AND NOT p.exige_prescricao AND NOT l.bloqueado AND l.validade>=CURRENT_DATE AND s.saldo>0 ORDER BY p.nome,l.validade")
     por_id={r["id_lote"]:r for r in lotes}
     lote=st.selectbox("Produto e lote", list(por_id),format_func=lambda k:f"{por_id[k]['nome']} · {por_id[k]['codigo_fabricacao']} · saldo {por_id[k]['saldo']}")
@@ -233,6 +251,7 @@ def vendas():
                       format_func={"dinheiro": "Dinheiro", "pix": "Pix", "debito": "Débito", "credito": "Crédito"}.__getitem__)
     st.metric("Total a pagar",f"R$ {bruto-desconto:.2f}")
     st.caption(f"Valor bruto: R$ {bruto:.2f}")
+    # Soma o que o carrinho pede de cada lote e compara com o saldo atual.
     demanda = {}
     for item in itens:
         lid = item["Lote"]
@@ -253,6 +272,8 @@ def vendas():
         finalizar(f"Venda #{codigo} concluída.", "itens_venda")
 
 
+# Cancelar venda: grava um Cancelamento. A venda não é apagada; a view de
+# movimentação passa a contar o estorno e o saldo dos lotes volta.
 def cancelar():
     venda=escolha("Venda concluída","SELECT p.id_venda id,CONCAT(p.concluida_em,' · R$ ',p.valor_pago) nome FROM Pagamento p LEFT JOIN Cancelamento c USING(id_venda) WHERE c.id_venda IS NULL ORDER BY p.concluida_em DESC")
     resp=funcionario()
@@ -264,6 +285,8 @@ def cancelar():
         finalizar(f"Venda #{venda} cancelada.")
 
 
+# Perdas e ajustes: grava uma Ocorrencia_Estoque com motivo e responsável.
+# Perda e ajuste negativo ficam limitados ao saldo do lote.
 def ajustar():
     lotes = {r["id_lote"]: r for r in ler("SELECT l.id_lote,p.nome,l.codigo_fabricacao,s.saldo "
              "FROM Lote l JOIN Produto p USING(cod_produto) JOIN Saldo_Lote s USING(id_lote)")}
@@ -285,6 +308,8 @@ def ajustar():
         finalizar("Ocorrência registrada.")
 
 
+# Históricos de compras, de vendas e de movimentações por lote, com filtro de período.
+# A situação (pendente/recebida, concluída/cancelada) é calculada no SELECT.
 def historico(pagina):
     inicio=st.date_input("Data inicial",date.today()-timedelta(days=30))
     fim=st.date_input("Data final",date.today())
