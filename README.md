@@ -2,13 +2,15 @@
 
 Projeto acadêmico de banco de dados para uma farmácia. O modelo acompanha compras, recebimentos por lote, vendas e cancelamentos.
 
+**Relatório técnico completo:** [docs/Relatorio_Tecnico_Farmacia_Bem-Estar.pdf](docs/Relatorio_Tecnico_Farmacia_Bem-Estar.pdf)
+
 | Pasta | Conteúdo |
 | --- | --- |
-| [docs](docs/) | Levantamento inicial, escopo, requisitos, minimundo e modelagem completa. |
+| [docs](docs/) | Relatório técnico (PDF), levantamento inicial, escopo, requisitos, minimundo e modelagem completa. |
 | [diagramas](diagramas/) | Diagrama editável corrigido e PDF disponível para consulta. |
 | [sql](sql/) | Scripts do banco em três arquivos: estrutura (DDL), dados (DML) e consultas (DQL). |
-| [evidencias](evidencias/) | Captura do MySQL Workbench com o saldo após a venda de exemplo. |
-| [app](app/) | Clientes, medicamentos e produtos, categorias, fabricantes, fornecedores com contatos, funcionários e consulta de estoque por lote. |
+| [evidencias](evidencias/) | Capturas das telas do sistema com os dados de exemplo e do Workbench com o saldo após uma venda. |
+| [app](app/) | Aplicação Streamlit: cadastros, compras, recebimento por lote, vendas, cancelamento, perdas e ajustes, estoque, históricos e relatórios. |
 
 ## Executar a aplicação no Windows
 
