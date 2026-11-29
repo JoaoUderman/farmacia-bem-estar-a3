@@ -1,3 +1,5 @@
+# Cadastros do catálogo (produto, categoria, fabricante), fornecedores e funcionários,
+# a tela de estoque e as funções de acesso ao banco usadas pelo resto do app.
 from contextlib import contextmanager
 from datetime import date
 from decimal import Decimal
@@ -8,6 +10,7 @@ import streamlit as st
 from interface import barra, numero_com_passo
 
 # Os nomes usados na montagem do SQL vêm exclusivamente deste catálogo.
+# Cada tela: (tabela, chave primária, coluna exibida, {coluna: rótulo do formulário}).
 MODELOS = {
     "Categorias": ("Categoria", "id_categoria", "nome", {"nome": "Nome"}),
     "Fabricantes": ("Fabricante", "id_fabricante", "nome", {"nome": "Nome"}),
@@ -20,32 +23,44 @@ MODELOS = {
     "Funcionários": ("Funcionario", "matricula", "nome", {
         "nome": "Nome", "cpf": "Cadastro de Pessoas Físicas", "cargo": "Cargo", "data_admissao": "Data de admissão"}),
 }
+# Campos que são chave estrangeira e a tabela de onde vêm as opções.
 REFERENCIAS = {"id_categoria": "Categoria", "id_fabricante": "Fabricante"}
+# Tamanho máximo de cada campo de texto, igual ao VARCHAR do banco.
 LIMITES = {"nome": 150, "razao_social": 150, "descricao": 255, "codigo_barras": 40,
            "cargo": 80, "endereco": 255, "cpf": 14, "cnpj": 18}
 
 
+# Abre a conexão com o MySQL (dados em .streamlit/secrets.toml) e entrega um cursor.
+# Tudo o que for executado dentro do "with" é uma transação só: o COMMIT acontece
+# no final; se der erro no meio, a conexão fecha sem COMMIT e nada é gravado.
 @contextmanager
 def cursor_banco():
     with mysql.connector.connect(**dict(st.secrets["mysql"]), connection_timeout=5) as banco:
 
         with banco.cursor(dictionary=True) as cursor:
+            # Os triggers de estoque exigem esse nível de isolamento.
             cursor.execute("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED")
             yield cursor
             banco.commit()
 
 
+# Executa um SELECT e devolve as linhas como lista de dicionários.
+# Os valores vão sempre como parâmetros (%s), nunca colados no texto do SQL.
 def ler(sql, parametros=()):
     with cursor_banco() as cursor:
         cursor.execute(sql, parametros)
         return cursor.fetchall()
 
 
+# Opções de uma chave estrangeira (ex.: todas as categorias) para o selectbox.
 def referencias(campo):
     tabela = REFERENCIAS[campo]
     return {r[campo]: r for r in ler(f"SELECT {campo}, nome, ativo FROM {tabela} ORDER BY nome")}
 
 
+# Tela "Estoque por lote". O saldo vem da view Saldo_Lote (soma das movimentações).
+# Disponível = saldo de lote que pode ser vendido (produto ativo, lote não
+# bloqueado e dentro da validade). Produto com prescrição conta, mas só sai com receita.
 def estoque():
     filtro = st.segmented_control("Exibir lotes", ["Todos", "Validade próxima", "Estoque mínimo"], default="Todos")
     termo = st.text_input("Nome do produto ou código de fabricação")
@@ -53,13 +68,14 @@ def estoque():
         SELECT p.nome AS Produto, l.codigo_fabricacao AS Lote, l.validade AS Validade,
                s.saldo AS Físico, p.cod_produto AS Código, p.estoque_minimo AS Mínimo,
                (l.validade BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL 30 DAY) AS `Vence em até 30 dias`,
-               IF(p.ativo AND NOT p.exige_prescricao AND NOT l.bloqueado AND l.validade >= CURRENT_DATE,
+               IF(p.ativo AND NOT l.bloqueado AND l.validade >= CURRENT_DATE,
                   s.saldo, 0) AS Disponível
         FROM Saldo_Lote s JOIN Lote l ON l.id_lote=s.id_lote
         JOIN Produto p ON p.cod_produto=l.cod_produto
         WHERE 1=1
         ORDER BY p.nome,l.validade,l.id_lote
     """)
+    # Soma o disponível de todos os lotes do produto para comparar com o estoque mínimo.
     totais = {}
     for r in linhas:
         totais[r["Código"]] = totais.get(r["Código"], 0) + r["Disponível"]
@@ -72,11 +88,13 @@ def estoque():
         st.info("Nenhum lote encontrado.")
 
 
+# Contatos de um fornecedor (atributo multivalorado: tabela Contato_Fornecedor).
 def contatos_fornecedor(codigo):
     return ler("SELECT tipo, valor FROM Contato_Fornecedor WHERE id_fornecedor=%s ORDER BY tipo,valor",
                (codigo,))
 
 
+# Converte o texto digitado ("telefone: 71 9999-0000", um por linha) em pares (tipo, valor).
 def ler_contatos(texto):
     contatos = []
     for linha in texto.splitlines():
@@ -90,6 +108,8 @@ def ler_contatos(texto):
     return contatos
 
 
+# Desenha o campo certo para cada coluna: lista para chave estrangeira e cargo,
+# caixa de marcar para prescrição, número para preço/estoque e texto para o resto.
 def campo_formulario(campo, rotulo, atual, opcoes, registro):
     if campo in REFERENCIAS:
         registros = opcoes[campo]
@@ -97,6 +117,7 @@ def campo_formulario(campo, rotulo, atual, opcoes, registro):
         return st.selectbox(rotulo, ids, index=ids.index(atual) if atual in ids else None,
                             placeholder="Escolha uma opção", format_func=lambda i: registros[i]["nome"] + f" (#{i})")
     if campo == "cargo":
+        # Mesmos valores do CHECK ck_funcionario_cargo da tabela Funcionario.
         cargos = ["Atendente", "Operador de caixa", "Gerente", "Farmacêutico"]
         return st.selectbox(rotulo, cargos, placeholder="Escolha um cargo", index=cargos.index(atual) if atual in cargos else None)
     if campo == "exige_prescricao":
@@ -112,6 +133,8 @@ def campo_formulario(campo, rotulo, atual, opcoes, registro):
                          max_chars=LIMITES.get(campo, 16)).strip()
 
 
+# Confere os dados antes de ir ao banco: campos obrigatórios, CPF/CNPJ só com
+# dígitos e preço com até duas casas. Código de barras vazio vira NULL.
 def validar(dados):
     for chave in dados:
         valor = dados[chave]
@@ -131,11 +154,14 @@ def validar(dados):
             dados[chave] = Decimal(valor.replace(",", "."))
 
 
+# Grava o cadastro: UPDATE quando está editando, INSERT quando é novo.
+# Tudo numa transação só (registro + contatos do fornecedor).
 def salvar(modelo, original, dados, contatos, anteriores):
     tabela, pk, _, _ = modelo
     with cursor_banco() as cursor:
         if original:
             codigo = original[pk]
+            # Trava a linha e confere se ninguém alterou o registro desde que a tela abriu.
             cursor.execute(f"SELECT * FROM {tabela} WHERE {pk}=%s FOR UPDATE", (codigo,))
             if cursor.fetchone() != original:
                 raise ValueError("Outra operação alterou o registro. Volte à lista e abra-o novamente.")
@@ -151,6 +177,7 @@ def salvar(modelo, original, dados, contatos, anteriores):
             parametros = ", ".join(["%s"] * len(dados))
             cursor.execute(f"INSERT INTO {tabela} ({campos}, ativo) VALUES ({parametros},1)", tuple(dados.values()))
             codigo = cursor.lastrowid
+        # Contatos: apaga os antigos e insere a lista nova (é o único DELETE físico dos cadastros).
         if tabela == "Fornecedor":
             cursor.execute("DELETE FROM Contato_Fornecedor WHERE id_fornecedor=%s", (codigo,))
             if contatos:
@@ -158,6 +185,8 @@ def salvar(modelo, original, dados, contatos, anteriores):
                                    [(codigo,tipo,valor) for tipo,valor in contatos])
 
 
+# Tela genérica de cadastro (CRUD): Consultar, Cadastrar, Editar e Inativar.
+# Serve para todas as tabelas de MODELOS; Clientes tem tela própria em clientes.py.
 def cadastros(pagina):
     modelo = MODELOS[pagina]
     tabela, pk, nome, campos = modelo
@@ -180,6 +209,7 @@ def cadastros(pagina):
         if modo == "inativar":
             st.warning(f"Confirmar a inativação de {original[nome]}?")
             if st.button("Confirmar inativação"):
+                # Exclusão lógica: o registro continua no banco com ativo = 0.
                 with cursor_banco() as cursor:
                     cursor.execute(f"UPDATE {tabela} SET ativo=0 WHERE {pk}=%s AND ativo=1", (original[pk],))
                 voltar("Registro inativado.")
@@ -207,6 +237,7 @@ def cadastros(pagina):
             voltar()
         return
 
+    # Consulta: monta o WHERE com os filtros escolhidos (busca, situação e chaves estrangeiras).
     termo = st.text_input("Buscar por nome, código ou código de barras" if tabela=="Produto" else "Buscar por nome ou código")
     situacao = st.radio("Situação", ["Ativos","Inativos","Todos"], horizontal=True)
     busca = [f"LOCATE(%s,{nome})>0", f"CAST({pk} AS CHAR)=%s"]
@@ -238,6 +269,7 @@ def cadastros(pagina):
     st.dataframe(exibicao, hide_index=True, width="stretch")
     if tarefa == "Consultar" and tabela != "Fornecedor":
         return
+    # Editar / Inativar: escolhe um registro da lista e abre o formulário ou a confirmação.
     por_id = {r[pk]:r for r in registros}
     codigo = st.selectbox("Selecionar cadastro", list(por_id), index=None, placeholder="Escolha um cadastro",
                           format_func=lambda i: f"{por_id[i][nome]} (#{i})")

@@ -1,5 +1,7 @@
+# Peças de tela usadas por todas as páginas: título, barra de ações e campo numérico.
 import streamlit as st
 
+# Texto curto que aparece embaixo do título de cada página.
 DESCRICOES = {
     "Medicamentos e produtos": "Preços de venda, classificação de prescrição e limites de reposição.",
     "Categorias": "Grupos usados para organizar e filtrar o catálogo.",
@@ -21,12 +23,15 @@ DESCRICOES = {
 }
 
 
+# Título da página com a descrição.
 def cabecalho(nome):
     st.title(nome)
     if nome in DESCRICOES:
         st.caption(DESCRICOES[nome])
 
 
+# Barra com as ações do CRUD (Consultar, Cadastrar, Editar, Inativar).
+# Ao trocar de ação, limpa o formulário que estava aberto.
 def barra(tabela):
     chave = "tarefa_" + tabela
     def limpar():
@@ -40,10 +45,13 @@ def barra(tabela):
     return st.segmented_control("Ações do cadastro", ["Consultar", "Cadastrar", "Editar", "Inativar"],
                                 default="Consultar", key=chave, on_change=limpar, width="stretch") or "Consultar"
 
+# Maiores valores aceitos pelos tipos INT e DECIMAL(12,2) do banco.
 MAX_INTEIRO = 2147483647
 MAX_DINHEIRO = 9999999999.99
 
 
+# Campo numérico com um seletor de incremento ao lado (1, 5, 10... ou 0,01, 0,10...).
+# Inteiro quando o mínimo é int; dinheiro com duas casas quando é float.
 def numero_com_passo(rotulo, chave, minimo, maximo=None, *, value=None, disabled=False):
     inteiro = isinstance(minimo, int)
     passos = [1, 5, 10, 50, 100] if inteiro else [0.01, 0.10, 0.50, 1.00, 5.00]

@@ -24,7 +24,7 @@
 --   - vendas sem cliente (anônimas)
 --   - lote vencido com saldo (Soro, lote 9) e lote perto de vencer (lote 4)
 --   - lote bloqueado (Hidratante, lote 14)
---   - produtos que exigem prescrição, com estoque mas bloqueados (5 e 6)
+--   - produtos que exigem prescrição (5 e 6), vendidos com receita (vendas 10 e 14)
 --   - produto inativo sem lote (16) e produto abaixo do estoque mínimo
 --   - compra ainda NÃO recebida (compra 5), para confirmar pela aplicação
 --   - venda cancelada (8), perda, ajuste positivo e ajuste negativo
@@ -61,7 +61,7 @@ INSERT INTO Fabricante (id_fabricante, nome, ativo) VALUES
   (5, 'Higienix Produtos de Higiene',  1),
   (6, 'CuraBem Materiais Hospitalares',1);
 
--- Produtos 5 e 6 exigem prescrição: ficam bloqueados para venda na v1.0.
+-- Produtos 5 e 6 exigem prescrição: só saem com receita e por farmacêutico (RN13).
 -- Produto 15 não tem código de barras (campo opcional).
 -- Produto 16 está inativo (descontinuado).
 INSERT INTO Produto
@@ -238,6 +238,7 @@ INSERT INTO Venda (id_venda, data_hora, matricula_vendedor, id_cliente, desconto
 
 -- (venda, linha, lote, quantidade, preço praticado)
 -- Venda 11 usa dois lotes do mesmo produto (Ibuprofeno, lotes 4 e 5).
+-- Vendas 10 e 14 (farmacêutica Ana) levam Amoxicilina e Losartana, com receita.
 INSERT INTO Item_Venda (id_venda, linha, id_lote, quantidade, preco_praticado) VALUES
   ( 1, 1,  1, 2,  8.90), ( 1, 2, 10, 1, 14.50),
   ( 2, 1,  3, 1,  6.50), ( 2, 2, 11, 2,  9.90),
@@ -248,15 +249,22 @@ INSERT INTO Item_Venda (id_venda, linha, id_lote, quantidade, preco_praticado) V
   ( 7, 1, 16, 1, 11.90), ( 7, 2, 17, 1,  8.40), ( 7, 3, 15, 1, 6.00),
   ( 8, 1,  1, 3,  8.90),
   ( 9, 1, 11, 1,  9.90), ( 9, 2, 12, 1,  5.90), ( 9, 3, 10, 1, 14.50),
-  (10, 1, 13, 1, 59.90),
+  (10, 1, 13, 1, 59.90), (10, 2,  7, 1, 24.90),
   (11, 1,  4, 2, 12.40), (11, 2,  5, 1, 12.40),
   (12, 1,  9, 2,  7.80),
   (13, 1,  2, 2,  8.90), (13, 2,  3, 1,  6.50),
-  (14, 1,  6, 2, 14.90), (14, 2, 16, 1, 11.90),
+  (14, 1,  6, 2, 14.90), (14, 2, 16, 1, 11.90), (14, 3,  8, 1, 15.30),
   (15, 1, 10, 2, 14.50),
   (16, 1,  1, 1,  8.90), (16, 2, 12, 3,  5.90),
   (17, 1, 15, 3,  6.00), (17, 2, 16, 2, 11.90),
   (18, 1, 11, 1,  9.90), (18, 2,  5, 1, 12.40);
+
+-- Receitas das vendas com produto controlado (RN13). Na venda 14 o cliente
+-- compra para a mãe, então o paciente é outra pessoa. Têm de entrar ANTES do
+-- pagamento: emitida há no máximo 30 dias e venda feita por farmacêutico.
+INSERT INTO Receita (id_venda, prescritor, crm, uf_crm, paciente, data_emissao) VALUES
+  (10, 'Dr. Ricardo Mendes Lima', '12345', 'BA', 'Rafael Nunes Barbosa', @hoje - INTERVAL 27 DAY),
+  (14, 'Dra. Helena Duarte',      '67890', 'BA', 'Iracema Santos',      @hoje - INTERVAL 12 DAY);
 
 -- Pagamentos: o valor pago tem de ser exatamente bruto − desconto, senão
 -- o trigger recusa. Por isso o valor é CALCULADO a partir dos itens, numa
@@ -339,6 +347,9 @@ COMMIT;
 -- DELETE FROM Pagamento WHERE id_venda = 1;      -- erro 1644: Evento histórico imutável
 -- UPDATE Item_Venda SET quantidade = 99 WHERE id_venda = 1 AND linha = 1; -- erro 1644: Operação já confirmada
 -- INSERT INTO Cancelamento VALUES (8, NOW(), 4, 'De novo');               -- erro 1062: já cancelada
+-- Venda de Amoxicilina sem receita (rode as três linhas juntas): erro 1644, exige receita
+-- INSERT INTO Venda VALUES (20, NOW(), 1, NULL, 0); INSERT INTO Item_Venda VALUES (20, 1, 7, 1, 24.90);
+-- INSERT INTO Pagamento VALUES (20, NOW(), 'pix', 24.90);
 -- INSERT INTO Compra (id_fornecedor, matricula_registro, data_compra) VALUES (4, 4, CURRENT_DATE); -- fornecedor inativo
 
 -- Conferência rápida: saldo físico de cada lote depois da carga.

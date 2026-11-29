@@ -1,3 +1,5 @@
+# Arquivo principal do app (streamlit run app/clientes.py).
+# Tem a tela de Clientes, o menu com todas as páginas e o tratamento de erros do MySQL.
 from datetime import date
 import re
 
@@ -10,9 +12,12 @@ import relatorios
 
 st.set_page_config(page_title="Farmácia Bem-Estar", layout="wide")
 
+# Colunas editáveis da tabela Cliente.
 CAMPOS = ("nome", "cpf", "nascimento", "telefone", "email", "endereco")
 
 
+# Executa um comando na tabela Cliente. Com gravar=True (INSERT/UPDATE) faz o
+# COMMIT e devolve quantas linhas mudaram; sem ele, devolve as linhas do SELECT.
 def consultar(sql, parametros=(), *, gravar=False):
     with mysql.connector.connect(**dict(st.secrets["mysql"]), connection_timeout=5) as banco:
         with banco.cursor(dictionary=True) as cursor:
@@ -24,6 +29,7 @@ def consultar(sql, parametros=(), *, gravar=False):
             return cursor.fetchall()
 
 
+# Troca o que a tela de clientes mostra (lista, edição ou inativação).
 def selecionar(acao, cliente=None):
     if acao == "listar":
         st.session_state["reset_Clientes"] = True
@@ -32,11 +38,14 @@ def selecionar(acao, cliente=None):
     st.rerun()
 
 
+# Volta para a lista mostrando uma mensagem de resultado.
 def concluir(mensagem):
     st.session_state.aviso = mensagem
     selecionar("listar")
 
 
+# Formulário de cliente: cadastro novo (INSERT) ou edição (UPDATE).
+# Só o nome é obrigatório; CPF é opcional, mas único no banco.
 def formulario(cliente):
     atual = cliente or {}
     with st.form(f"cliente_{atual.get('id_cliente', 'novo')}"):
@@ -68,6 +77,7 @@ def formulario(cliente):
         anteriores = tuple(cliente[c] for c in CAMPOS)
         if valores == anteriores:
             concluir("Nenhum campo foi alterado.")
+        # O UPDATE só acontece se o cadastro ainda estiver igual a quando foi aberto.
         # Comparação binária preserva diferenças de caixa e acentos em edições simultâneas.
         alterados = consultar(
             "UPDATE Cliente SET nome=%s, cpf=%s, nascimento=%s, telefone=%s, email=%s, endereco=%s "
@@ -80,6 +90,7 @@ def formulario(cliente):
     concluir("Cliente atualizado." if cliente else "Cliente cadastrado.")
 
 
+# Consulta de clientes com busca por nome ou CPF e filtro de situação (ativo/inativo).
 def listar(tarefa):
     termo = st.text_input("Buscar por nome ou Cadastro de Pessoas Físicas").strip()
     situacao = st.radio("Situação", ["Ativos", "Inativos", "Todos"], horizontal=True)
@@ -112,6 +123,7 @@ def listar(tarefa):
             selecionar("inativar", cliente)
 
 
+# Tela de Clientes: decide o que mostrar conforme a ação escolhida na barra.
 def principal():
     if "aviso" in st.session_state:
         st.info(st.session_state.pop("aviso"))
@@ -129,6 +141,7 @@ def principal():
         cliente = st.session_state.original
         st.warning(f"Inativar {cliente['nome']} (#{cliente['id_cliente']})? O histórico será preservado.")
         if st.button("Confirmar inativação", type="primary"):
+            # Exclusão lógica: o cliente não é apagado, só fica com ativo = 0.
             alterados = consultar("UPDATE Cliente SET ativo=0 WHERE id_cliente=%s AND ativo=1",
                                   (cliente["id_cliente"],), gravar=True)
             concluir("Cliente inativado." if alterados else "O cadastro já mudou. Confira a lista.")
@@ -138,6 +151,7 @@ def principal():
 
 from interface import barra, cabecalho
 
+# Páginas de operação e a função que desenha cada uma.
 OPERACOES = {
     "Registrar compra": operacoes.compras, "Receber compra": operacoes.receber,
     "Corrigir compra pendente": operacoes.corrigir,
@@ -145,6 +159,7 @@ OPERACOES = {
     "Perdas e ajustes": operacoes.ajustar, "Estoque por lote": estoque,
     "Relatórios": relatorios.pagina_relatorios,
 }
+# Grupos do menu lateral e da página inicial.
 GRUPOS = {
     "Catálogo": ["Medicamentos e produtos", "Categorias", "Fabricantes"],
     "Pessoas e parceiros": ["Clientes", "Fornecedores", "Funcionários"],
@@ -154,6 +169,7 @@ GRUPOS = {
     "Gestão": ["Relatórios"],
 }
 
+# Chama a tela certa pelo nome da página (cadastro, operação ou histórico).
 def mostrar(nome):
     cabecalho(nome)
     if msg := st.session_state.pop("recibo", None):
@@ -183,6 +199,7 @@ ICONES = {
 }
 
 
+# Página inicial: um bloco verde por grupo, com atalhos para as telas.
 def pagina_inicial():
     st.title("Página inicial")
     st.html("""<style>
@@ -218,6 +235,7 @@ document.documentElement.setAttribute("translate", "no");
 document.documentElement.classList.add("notranslate");
 </script>""", unsafe_allow_javascript=True)
 
+# Monta o menu lateral e roda a página escolhida.
 paginas = {nome: criar_pagina(nome) for nome in NOMES}
 inicio = st.Page(pagina_inicial, title="Página inicial", default=True)
 menu = {"": [inicio], **{grupo: [paginas[nome] for nome in nomes] for grupo, nomes in GRUPOS.items()}}
@@ -231,6 +249,7 @@ try:
                 st.page_link(paginas[nome], label=f"**{nome}**" if atual.title == nome else nome,
                              width="stretch")
     atual.run()
+# Erros de qualquer tela chegam aqui e viram mensagem amigável.
 except ValueError as erro:
     st.error(str(erro))
 except (FileNotFoundError, KeyError):
@@ -240,6 +259,7 @@ except mysql.connector.Error as erro:
         st.error("Valor duplicado. Confira Cadastro de Pessoas Físicas, Cadastro Nacional da Pessoa Jurídica, código de barras ou contato e consulte também os inativos.")
     elif erro.errno == errorcode.ER_ACCESS_DENIED_ERROR:
         st.error("O MySQL recusou o acesso. Confira o usuário e a senha na configuração local.")
+    # 45000 = erro lançado por um trigger (SIGNAL); mostra a mensagem da regra.
     elif erro.sqlstate == "45000":
         st.error(erro.msg)
     else:
