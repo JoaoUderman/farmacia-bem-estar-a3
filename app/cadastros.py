@@ -59,8 +59,8 @@ def referencias(campo):
 
 
 # Tela "Estoque por lote". O saldo vem da view Saldo_Lote (soma das movimentações).
-# Disponível = saldo de lote que pode ser vendido (produto ativo, sem receita,
-# lote não bloqueado e dentro da validade).
+# Disponível = saldo de lote que pode ser vendido (produto ativo, lote não
+# bloqueado e dentro da validade). Produto com prescrição conta, mas só sai com receita.
 def estoque():
     filtro = st.segmented_control("Exibir lotes", ["Todos", "Validade próxima", "Estoque mínimo"], default="Todos")
     termo = st.text_input("Nome do produto ou código de fabricação")
@@ -68,7 +68,7 @@ def estoque():
         SELECT p.nome AS Produto, l.codigo_fabricacao AS Lote, l.validade AS Validade,
                s.saldo AS Físico, p.cod_produto AS Código, p.estoque_minimo AS Mínimo,
                (l.validade BETWEEN CURRENT_DATE AND CURRENT_DATE + INTERVAL 30 DAY) AS `Vence em até 30 dias`,
-               IF(p.ativo AND NOT p.exige_prescricao AND NOT l.bloqueado AND l.validade >= CURRENT_DATE,
+               IF(p.ativo AND NOT l.bloqueado AND l.validade >= CURRENT_DATE,
                   s.saldo, 0) AS Disponível
         FROM Saldo_Lote s JOIN Lote l ON l.id_lote=s.id_lote
         JOIN Produto p ON p.cod_produto=l.cod_produto

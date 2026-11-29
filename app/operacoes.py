@@ -7,6 +7,9 @@ import streamlit as st
 from interface import numero_com_passo, MAX_DINHEIRO, MAX_INTEIRO
 from cadastros import cursor_banco, ler
 
+UFS = ["AC","AL","AM","AP","BA","CE","DF","ES","GO","MA","MG","MS","MT","PA","PB","PE",
+       "PI","PR","RJ","RN","RO","RR","RS","SC","SE","SP","TO"]
+
 
 # Selectbox preenchido por um SELECT que devolve as colunas "id" e "nome".
 def escolha(rotulo, sql, params=(), opcional=False):
@@ -216,10 +219,12 @@ def corrigir():
 def vendas():
     resp=funcionario()
     cliente=escolha("Cliente (opcional)", "SELECT id_cliente id,nome FROM Cliente WHERE ativo ORDER BY nome",opcional=True)
-    # Só aparecem lotes vendáveis: produto ativo, sem receita, lote liberado, na validade e com saldo.
-    lotes=ler("SELECT l.id_lote,p.nome,l.codigo_fabricacao,p.preco_atual,s.saldo FROM Lote l JOIN Produto p USING(cod_produto) JOIN Saldo_Lote s USING(id_lote) WHERE p.ativo AND NOT p.exige_prescricao AND NOT l.bloqueado AND l.validade>=CURRENT_DATE AND s.saldo>0 ORDER BY p.nome,l.validade")
+    # Só aparecem lotes vendáveis: produto ativo, lote liberado, na validade e com saldo.
+    # Produto com prescrição aparece marcado e pede a receita mais abaixo.
+    lotes=ler("SELECT l.id_lote,p.nome,l.codigo_fabricacao,p.preco_atual,p.exige_prescricao,s.saldo FROM Lote l JOIN Produto p USING(cod_produto) JOIN Saldo_Lote s USING(id_lote) WHERE p.ativo AND NOT l.bloqueado AND l.validade>=CURRENT_DATE AND s.saldo>0 ORDER BY p.nome,l.validade")
     por_id={r["id_lote"]:r for r in lotes}
-    lote=st.selectbox("Produto e lote", list(por_id),format_func=lambda k:f"{por_id[k]['nome']} · {por_id[k]['codigo_fabricacao']} · saldo {por_id[k]['saldo']}")
+    lote=st.selectbox("Produto e lote", list(por_id),format_func=lambda k:f"{por_id[k]['nome']} · {por_id[k]['codigo_fabricacao']} · saldo {por_id[k]['saldo']}"
+                      + (" · exige receita" if por_id[k]["exige_prescricao"] else ""))
     itens = st.session_state.setdefault("itens_venda", [])
     if lote is not None:
         atual = next((i for i in itens if i["Lote"] == lote), None)
@@ -244,6 +249,7 @@ def vendas():
         if st.button("Remover linha", disabled=remover is None):
             itens.pop(remover)
             st.rerun()
+    receita, receita_ok = receita_da_venda(resp, itens, por_id)
     bruto = sum((i["Quantidade"] * i["Preço"] for i in itens), Decimal(0))
     desconto = Decimal(str(numero_com_passo("Desconto fixo (R$)", "venda_desconto", 0.0,
                            min(float(bruto), MAX_DINHEIRO), disabled=not itens))).quantize(Decimal("0.01"))
@@ -263,13 +269,44 @@ def vendas():
     total_ok = 0 <= bruto - desconto <= Decimal(str(MAX_DINHEIRO))
     if not total_ok:
         st.warning("O total a pagar excede o limite do campo de pagamento.")
-    if st.button("Concluir venda e registrar pagamento",type="primary",disabled=not(itens and resp and estoque_ok and total_ok)):
+    if st.button("Concluir venda e registrar pagamento",type="primary",disabled=not(itens and resp and estoque_ok and total_ok and receita_ok)):
         with cursor_banco() as c:
             c.execute("INSERT INTO Venda (data_hora,matricula_vendedor,id_cliente,desconto_fixo) VALUES (NOW(),%s,%s,%s)",(resp,cliente,desconto))
             codigo=c.lastrowid
             c.executemany("INSERT INTO Item_Venda VALUES (%s,%s,%s,%s,%s)",[(codigo,n,i["Lote"],i["Quantidade"],i["Preço"]) for n,i in enumerate(itens,1)])
+            # A receita entra antes do pagamento: é o trigger do pagamento que confere.
+            if receita:
+                c.execute("INSERT INTO Receita VALUES (%s,%s,%s,%s,%s,%s)",(codigo,*receita))
             c.execute("INSERT INTO Pagamento VALUES (%s,NOW(),%s,%s)",(codigo,meio,bruto-desconto))
         finalizar(f"Venda #{codigo} concluída.", "itens_venda")
+
+
+# RN13: se o carrinho tem produto com prescrição, pede os dados da receita.
+# Só farmacêutico vende, e a receita vale 30 dias (o trigger confere de novo).
+def receita_da_venda(resp, itens, por_id):
+    controlados = sorted({i["Produto"] for i in itens
+                          if i["Lote"] in por_id and por_id[i["Lote"]]["exige_prescricao"]})
+    if not controlados:
+        return None, True
+    st.subheader("Receita médica")
+    st.caption(f"Exigida para: {', '.join(controlados)}. Vale receita emitida nos últimos 30 dias.")
+    cols = st.columns([3, 1, 1])
+    prescritor = cols[0].text_input("Médico (prescritor)", max_chars=150).strip()
+    crm = cols[1].text_input("CRM", max_chars=10).strip()
+    uf = cols[2].selectbox("UF do CRM", UFS, index=UFS.index("BA"))
+    cols = st.columns([3, 1])
+    paciente = cols[0].text_input("Paciente", max_chars=150).strip()
+    hoje = date.today()
+    emissao = cols[1].date_input("Data da receita", value=None,
+                                 min_value=hoje - timedelta(days=30), max_value=hoje)
+    crm_ok = crm.isdigit() and len(crm) >= 4
+    if crm and not crm_ok:
+        st.warning("O CRM deve ter só números (de 4 a 10 dígitos).")
+    cargo = ler("SELECT cargo FROM Funcionario WHERE matricula=%s", (resp,))[0]["cargo"] if resp else None
+    if cargo != "Farmacêutico":
+        st.warning("Só farmacêutico pode vender produto com receita. Troque o funcionário responsável.")
+    ok = bool(prescritor and crm_ok and paciente and emissao) and cargo == "Farmacêutico"
+    return (prescritor, crm, uf, paciente, emissao), ok
 
 
 # Cancelar venda: grava um Cancelamento. A venda não é apagada; a view de
@@ -324,7 +361,7 @@ def historico(pagina):
     elif pagina=="Histórico de vendas":
         cliente=escolha("Cliente","SELECT id_cliente id,nome FROM Cliente",opcional=True)
         situacao=st.selectbox("Situação",["Todas","Concluída","Cancelada","Em aberto"])
-        dados=ler("""SELECT v.id_venda Venda,v.data_hora Data,cl.nome Cliente,pg.valor_pago Total,CASE WHEN x.id_venda IS NOT NULL THEN 'Cancelada' WHEN pg.id_venda IS NULL THEN 'Em aberto' ELSE 'Concluída' END Situação FROM Venda v LEFT JOIN Cliente cl USING(id_cliente) LEFT JOIN Pagamento pg USING(id_venda) LEFT JOIN Cancelamento x USING(id_venda) WHERE DATE(v.data_hora) BETWEEN %s AND %s AND (%s IS NULL OR v.id_cliente=%s) AND (%s IS NULL OR EXISTS(SELECT 1 FROM Item_Venda i JOIN Lote l USING(id_lote) WHERE i.id_venda=v.id_venda AND l.cod_produto=%s)) HAVING (%s='Todas' OR Situação=%s) ORDER BY Venda DESC""",(inicio,fim,cliente,cliente,produto,produto,situacao,situacao))
+        dados=ler("""SELECT v.id_venda Venda,v.data_hora Data,cl.nome Cliente,pg.valor_pago Total,CONCAT(r.prescritor,' · CRM ',r.crm,'/',r.uf_crm) Receita,CASE WHEN x.id_venda IS NOT NULL THEN 'Cancelada' WHEN pg.id_venda IS NULL THEN 'Em aberto' ELSE 'Concluída' END Situação FROM Venda v LEFT JOIN Cliente cl USING(id_cliente) LEFT JOIN Receita r USING(id_venda) LEFT JOIN Pagamento pg USING(id_venda) LEFT JOIN Cancelamento x USING(id_venda) WHERE DATE(v.data_hora) BETWEEN %s AND %s AND (%s IS NULL OR v.id_cliente=%s) AND (%s IS NULL OR EXISTS(SELECT 1 FROM Item_Venda i JOIN Lote l USING(id_lote) WHERE i.id_venda=v.id_venda AND l.cod_produto=%s)) HAVING (%s='Todas' OR Situação=%s) ORDER BY Venda DESC""",(inicio,fim,cliente,cliente,produto,produto,situacao,situacao))
         st.metric("Valor das vendas concluídas na seleção",f"R$ {sum(r['Total'] for r in dados if r['Situação']=='Concluída'):.2f}")
     else:
         lote=escolha("Lote","SELECT id_lote id,codigo_fabricacao nome FROM Lote WHERE (%s IS NULL OR cod_produto=%s)",(produto,produto),True)
