@@ -24,6 +24,7 @@ DROP VIEW IF EXISTS Movimentacao_Estoque;
 DROP TABLE IF EXISTS Ocorrencia_Estoque;
 DROP TABLE IF EXISTS Cancelamento;
 DROP TABLE IF EXISTS Pagamento;
+DROP TABLE IF EXISTS Receita;
 DROP TABLE IF EXISTS Item_Venda;
 DROP TABLE IF EXISTS Venda;
 DROP TABLE IF EXISTS Recebimento;
@@ -216,6 +217,21 @@ CREATE TABLE Item_Venda (
   FOREIGN KEY (id_venda) REFERENCES Venda (id_venda),
   FOREIGN KEY (id_lote) REFERENCES Lote (id_lote),
   CHECK (linha > 0 AND quantidade > 0 AND preco_praticado >= 0)
+);
+
+-- Receita da venda de produto que exige prescrição (RN13).
+-- Uma receita por venda. O paciente pode não ser o cliente cadastrado.
+CREATE TABLE Receita (
+  id_venda INT NOT NULL,
+  prescritor VARCHAR(150) NOT NULL,
+  crm VARCHAR(10) NOT NULL,
+  uf_crm CHAR(2) NOT NULL,
+  paciente VARCHAR(150) NOT NULL,
+  data_emissao DATE NOT NULL,
+  PRIMARY KEY (id_venda),
+  FOREIGN KEY (id_venda) REFERENCES Venda (id_venda),
+  CHECK (crm REGEXP '^[0-9]{4,10}$' AND uf_crm REGEXP '^[A-Z]{2}$'),
+  CHECK (CHAR_LENGTH(TRIM(prescritor)) > 0 AND CHAR_LENGTH(TRIM(paciente)) > 0)
 );
 
 -- Pagamento = venda concluída. Um meio por venda (RN16).
@@ -500,7 +516,42 @@ BEGIN
   END IF;
 END//
 
--- RN10 a RN16: confere valor, validade, prescrição, bloqueio e saldo de cada lote.
+-- RN13: a receita entra junto com a venda e congela depois do pagamento.
+CREATE TRIGGER trg_Receita_INSERT BEFORE INSERT ON Receita
+FOR EACH ROW
+BEGIN
+  DECLARE travado INT;
+  SELECT id_venda INTO travado FROM Venda WHERE id_venda=NEW.id_venda FOR UPDATE;
+  IF EXISTS (SELECT 1 FROM Pagamento WHERE id_venda=NEW.id_venda LOCK IN SHARE MODE) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Operação já confirmada';
+  END IF;
+END//
+
+CREATE TRIGGER trg_Receita_UPDATE BEFORE UPDATE ON Receita
+FOR EACH ROW
+BEGIN
+  DECLARE travado INT;
+  IF NEW.id_venda <> OLD.id_venda THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A operação de origem é imutável';
+  END IF;
+  SELECT id_venda INTO travado FROM Venda WHERE id_venda=OLD.id_venda FOR UPDATE;
+  IF EXISTS (SELECT 1 FROM Pagamento WHERE id_venda=OLD.id_venda LOCK IN SHARE MODE) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Operação já confirmada';
+  END IF;
+END//
+
+CREATE TRIGGER trg_Receita_DELETE BEFORE DELETE ON Receita
+FOR EACH ROW
+BEGIN
+  DECLARE travado INT;
+  SELECT id_venda INTO travado FROM Venda WHERE id_venda=OLD.id_venda FOR UPDATE;
+  IF EXISTS (SELECT 1 FROM Pagamento WHERE id_venda=OLD.id_venda LOCK IN SHARE MODE) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Operação já confirmada';
+  END IF;
+END//
+
+-- RN10 a RN16: confere valor, validade, receita, bloqueio e saldo de cada lote.
+-- RN13: produto com prescrição só sai com receita de até 30 dias e vendido por farmacêutico.
 CREATE TRIGGER trg_Pagamento_INSERT BEFORE INSERT ON Pagamento
 FOR EACH ROW
 BEGIN
@@ -509,7 +560,7 @@ BEGIN
   DECLARE demanda, disponivel BIGINT;
   DECLARE inicio DATETIME;
   DECLARE desconto, bruto DECIMAL(20,2);
-  DECLARE liberado BOOLEAN;
+  DECLARE liberado, controlado, receita_ok BOOLEAN;
   -- um registro por lote usado na venda
   DECLARE lotes CURSOR FOR SELECT id_lote,SUM(quantidade) FROM Item_Venda
     WHERE id_venda=NEW.id_venda GROUP BY id_lote ORDER BY id_lote;
@@ -524,16 +575,22 @@ BEGIN
     OR NOT EXISTS (SELECT 1 FROM Funcionario WHERE matricula=vendedor AND ativo=1 LOCK IN SHARE MODE) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Confira itens, vendedor, data, desconto e valor do pagamento';
   END IF;
+  SET receita_ok = EXISTS (SELECT 1 FROM Receita WHERE id_venda=NEW.id_venda
+        AND data_emissao BETWEEN DATE(NEW.concluida_em) - INTERVAL 30 DAY AND DATE(NEW.concluida_em))
+    AND EXISTS (SELECT 1 FROM Funcionario WHERE matricula=vendedor AND cargo='Farmacêutico');
   OPEN lotes;
   conferir: LOOP
     FETCH lotes INTO lote_atual,demanda;
     IF fim THEN LEAVE conferir; END IF;
-    SELECT l.bloqueado=0 AND l.validade>=DATE(NEW.concluida_em) AND p.ativo=1 AND p.exige_prescricao=0
-      INTO liberado FROM Lote l JOIN Produto p USING (cod_produto)
+    SELECT l.bloqueado=0 AND l.validade>=DATE(NEW.concluida_em) AND p.ativo=1, p.exige_prescricao
+      INTO liberado, controlado FROM Lote l JOIN Produto p USING (cod_produto)
       WHERE l.id_lote=lote_atual FOR UPDATE;
     SELECT saldo INTO disponivel FROM Saldo_Lote WHERE id_lote=lote_atual;
     IF liberado=0 OR demanda>disponivel THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Lote indisponível ou saldo insuficiente';
+    END IF;
+    IF controlado=1 AND NOT receita_ok THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Produto exige receita de até 30 dias e venda por farmacêutico';
     END IF;
   END LOOP;
   CLOSE lotes;

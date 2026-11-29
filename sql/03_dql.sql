@@ -28,7 +28,7 @@ SELECT p.cod_produto,
        p.nome                                   AS produto,
        c.nome                                   AS categoria,
        COALESCE(SUM(s.saldo), 0)                AS fisico,
-       COALESCE(SUM(CASE WHEN p.ativo = 1 AND p.exige_prescricao = 0
+       COALESCE(SUM(CASE WHEN p.ativo = 1
                           AND l.bloqueado = 0 AND l.validade >= CURRENT_DATE
                          THEN s.saldo END), 0)  AS disponivel,
        p.estoque_minimo
@@ -287,5 +287,25 @@ JOIN Lote    l ON l.id_lote     = i.id_lote
 JOIN Produto p ON p.cod_produto = l.cod_produto
 WHERE p.cod_produto = 1
 ORDER BY i.id_venda;
+
+
+-- ---------------------------------------------------------------------
+-- Q16. VENDAS DE PRODUTOS COM RECEITA (RN13)
+-- Pergunta: quem prescreveu, para quem e qual farmacêutico vendeu?
+-- Demonstra: JOIN entre seis tabelas, LEFT JOIN, IF, CONCAT
+-- ---------------------------------------------------------------------
+SELECT v.id_venda, DATE(v.data_hora) AS data, p.nome AS produto, i.quantidade,
+       r.paciente, r.prescritor, CONCAT(r.crm, '/', r.uf_crm) AS crm,
+       r.data_emissao, f.nome AS farmaceutico,
+       IF(c.id_venda IS NULL, 'concluída', 'cancelada') AS situacao
+FROM Receita r
+JOIN Venda       v ON v.id_venda    = r.id_venda
+JOIN Funcionario f ON f.matricula   = v.matricula_vendedor
+JOIN Item_Venda  i ON i.id_venda    = v.id_venda
+JOIN Lote        l ON l.id_lote     = i.id_lote
+JOIN Produto     p ON p.cod_produto = l.cod_produto
+LEFT JOIN Cancelamento c ON c.id_venda = v.id_venda
+WHERE p.exige_prescricao = 1
+ORDER BY v.data_hora;
 
 -- Fim do DQL.
