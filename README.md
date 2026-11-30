@@ -2,7 +2,7 @@
 
 Projeto acadêmico de banco de dados para uma farmácia. O modelo acompanha compras, recebimentos por lote, vendas e cancelamentos.
 
-**Relatório técnico completo:** [docs/Relatorio_Tecnico_Farmacia_Bem-Estar.pdf](docs/Relatorio_Tecnico_Farmacia_Bem-Estar.pdf)
+**Relatório técnico completo:** [docs/Relatorio_Tecnico_Farmacia_Bem_Estar_Revisado.pdf](docs/Relatorio_Tecnico_Farmacia_Bem_Estar_Revisado.pdf)
 
 | Pasta | Conteúdo |
 | --- | --- |
