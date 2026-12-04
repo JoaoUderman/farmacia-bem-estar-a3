@@ -1,0 +1,12 @@
+SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED
+Query OK, 0 rows affected
+START TRANSACTION
+Query OK, 0 rows affected
+INSERT INTO Venda (data_hora, matricula_vendedor, id_cliente, desconto_fixo) VALUES (NOW(), 1, NULL, 0)
+Query OK, 1 row affected
+SET @v = LAST_INSERT_ID()
+Query OK, 0 rows affected
+INSERT INTO Item_Venda VALUES (@v, 1, 7, 1, 24.90)
+Query OK, 1 row affected
+INSERT INTO Pagamento VALUES (@v, NOW(), 'dinheiro', 24.90)
+ERROR 1644 (45000) at line 7: Produto exige receita de até 30 dias e venda por farmacêutico
