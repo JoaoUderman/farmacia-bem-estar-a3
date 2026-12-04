@@ -4,12 +4,14 @@ Projeto acadêmico de banco de dados para uma farmácia. O modelo acompanha comp
 
 **Relatório técnico completo:** [docs/Relatorio_Tecnico_Farmacia_Bem_Estar_Revisado.pdf](docs/Relatorio_Tecnico_Farmacia_Bem_Estar_Revisado.pdf)
 
+**Evidência complementar da venda com receita (RN13):** [docs/Evidencia_Complementar_Venda_com_Receita.pdf](docs/Evidencia_Complementar_Venda_com_Receita.pdf). Venda #20 concluída pela tela, conferida no banco (receita e pagamento), e a recusa do trigger quando falta a receita.
+
 | Pasta | Conteúdo |
 | --- | --- |
 | [docs](docs/) | Relatório técnico (PDF), levantamento inicial, escopo, requisitos, minimundo e modelagem completa. |
 | [diagramas](diagramas/) | Diagrama editável corrigido e PDF disponível para consulta. |
 | [sql](sql/) | Scripts do banco em três arquivos: estrutura (DDL), dados (DML) e consultas (DQL). |
-| [evidencias](evidencias/) | Capturas das telas do sistema com os dados de exemplo e do Workbench com o saldo após uma venda. |
+| [evidencias](evidencias/) | Capturas das telas do sistema com os dados de exemplo e do Workbench com o saldo após uma venda. Os arquivos 16 a 18 e os .txt mostram a venda com receita concluída e conferida no banco. |
 | [app](app/) | Aplicação Streamlit: cadastros, compras, recebimento por lote, vendas, cancelamento, perdas e ajustes, estoque, históricos e relatórios. |
 
 ## Executar a aplicação no Windows
